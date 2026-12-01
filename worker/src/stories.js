@@ -56,8 +56,8 @@ function storySchema() {
         type: 'ARRAY',
         items: {
           type: 'OBJECT',
-          properties: { text: { type: 'STRING' }, hardWords: { type: 'ARRAY', items: { type: 'STRING' } }, question },
-          required: ['text', 'hardWords', 'question']
+          properties: { text: { type: 'STRING' }, hardWords: { type: 'ARRAY', items: { type: 'STRING' } }, hardWordsHe: { type: 'ARRAY', items: { type: 'STRING' } }, question },
+          required: ['text', 'hardWords', 'hardWordsHe', 'question']
         }
       },
       finalQuestions: { type: 'ARRAY', items: question }
@@ -90,6 +90,7 @@ export function storyPrompt(child, topic, withQuestions) {
     '- Dialogue is allowed, with plain double quotes.',
     '',
     'For each page: hardWords = 4 or 5 words from that page that may be hard to read, copied exactly as they appear.',
+    'For each page: hardWordsHe = the Hebrew meaning of each hard word as used on that page, in the same order (one to three Hebrew words each).',
     withQuestions
       ? 'For each page: one simple multiple-choice question about that page, 4 options, answer = index 0-3 of the correct option. Vary the position of the correct answer.'
       : 'For each page: a question is still required by the format; make it simple.',
@@ -211,11 +212,16 @@ export function validateStory(s, child, minRatio = MIN_LENGTH_LAST) {
     total += words.length;
     const present = {};
     words.forEach((w) => { present[normWord(w)] = w; });
-    const hard = (p.hardWords || [])
-      .map((w) => present[normWord(w)])
-      .filter((w, idx, arr) => w && arr.indexOf(w) === idx)
+    // Hard words found on the page, each with its Hebrew meaning (by position; may be missing).
+    const he = Array.isArray(p.hardWordsHe) ? p.hardWordsHe : [];
+    const pairs = (p.hardWords || [])
+      .map((w, k) => ({ w: present[normWord(w)], he: String(he[k] || '').trim().slice(0, 40) }))
+      .filter((x, idx, arr) => x.w && arr.findIndex((y) => y.w === x.w) === idx)
       .slice(0, 5);
-    return { text, hardWords: hard, question: validateQuestion(p.question, 'page ' + (i + 1)) };
+    return {
+      text, hardWords: pairs.map((x) => x.w), hardWordsHe: pairs.map((x) => x.he),
+      question: validateQuestion(p.question, 'page ' + (i + 1))
+    };
   });
   if (total < child.words * minRatio || total > child.words * 1.5) fail('bad_story', 'Length ' + total + ' far from ' + child.words);
   if (!s.finalQuestions || s.finalQuestions.length < 3) fail('bad_story', 'Missing final questions');
@@ -240,6 +246,7 @@ export function publicStory(story, sessId) {
     pages: story.pages.map((p, i) => ({
       text: p.text,
       hardWords: p.hardWords,
+      hardWordsHe: p.hardWordsHe || [],
       question: { q: p.question.q, options: p.question.options, key: answerKey(sessId, 'p' + i, p.question.answer) }
     })),
     finalQuestions: story.finalQuestions.map((q, f) => ({ q: q.q, options: q.options, key: answerKey(sessId, 'f' + f, q.answer) }))

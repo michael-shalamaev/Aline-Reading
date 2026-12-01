@@ -274,7 +274,7 @@ test('an answer whose every save fails goes along with summing up: not asked aga
   } finally { await app.close(); }
 });
 
-test('reading "Natasha" instead of "Mia": marked as another word, one error, kinds listed', async () => {
+test('reading "Natasha" instead of "Mia": marked as another word, one error; counts wait for the summary', async () => {
   const app = await startApp();
   try {
     await toFirstPage(app);
@@ -283,7 +283,7 @@ test('reading "Natasha" instead of "Mia": marked as another word, one error, kin
     const cls = await app.page.$eval('#result-text .w[data-i="0"]', (e) => e.className);
     assert.match(cls, /st-sub/);
     assert.match(await app.page.$eval('#result-text .w[data-i="3"]', (e) => e.className), /st-om/);
-    assert.equal(await app.page.textContent('#result-kinds'), '1 דילוג · 1 מילה אחרת');
+    assert.equal(await app.page.isVisible('#result-kinds'), false, 'kinds and counts wait for the summary');
     await app.shot('f4-another-word');
     const a = (await app.session()).pages[0].best;
     assert.equal(a.sub, 1);
@@ -413,8 +413,9 @@ test('reading a phrase again is no error; words not in the text are listed under
     // After word 7 she goes back and reads words 4-7 again, and later says two words that are not in the text.
     const ref = tokenize((await app.session()).story.pages[0].text).map((w) => w.toLowerCase());
     await readPage(app, { skip: [], mis: [], insert: { 7: ref.slice(4, 8), 20: ['banana', 'robot'] } });
-    assert.equal(await app.page.textContent('#result-kinds'), '2 מילים נוספות');
     assert.match(await app.page.textContent('#result-extra'), /banana, robot/);
+    await until(async () => (await attemptsOf(app, 0)) === 1, 'saved');
+    assert.equal((await app.session()).pages[0].best.ins, 2, 'only the two words not in the text');
     await app.shot('f6-extra-words');
   } finally { await app.close(); }
 });
@@ -504,10 +505,34 @@ test('quiet for a while: listening pauses (no billing); "continue" goes on from 
     const wallSec = (Date.now() - t0) / 1000;
     await app.page.waitForTimeout(600);
     assert.equal(app.calls.filter((c) => c.action === 'submitPage').length, 1);
-    assert.equal(await app.page.textContent('#result-score'), '100%', 'the words read before and after the pause all count');
+    assert.equal(await app.page.locator('#result-text .w:not(.st-ok)').count(), 0, 'the words read before and after the pause all count');
     await app.mails(); // lets the rows reach the sheet
     const row = app.server.book().getSheetByName('עמודים').rows().slice(1).pop();
     assert.ok(row[12] <= wallSec - 2.5, `paused time is not reading time: ${row[12]}s of ${wallSec}s`);
     assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('prep words show their meaning; hints have no limit and a hint said well is no error; no score after a page', async () => {
+  const app = await startApp();
+  try {
+    await toFirstPage(app);
+    assert.match(await app.page.textContent('#prep-words'), /dragon.*דרקון/s);
+    await app.page.evaluate(() => { window.__fakeReading = { skip: [], mis: [], perWordMs: 150 }; });
+    await app.page.click('#go-read');
+    await app.screen('reading');
+    await app.page.waitForFunction(() => !document.querySelector('#done-reading').disabled);
+    for (const k of [3, 4, 5, 6, 7]) await app.page.click(`#page-text .w[data-i="${k}"]`); // five hints: more than the old three
+    await app.screen('result', 30000);
+    assert.equal(await app.page.isVisible('#result-score'), false, 'no score after a page');
+    assert.equal(await app.page.isVisible('#result-kinds'), false);
+    assert.doesNotMatch(await app.page.textContent('#result-line'), /\d/, 'no numbers after a page');
+    assert.equal(await app.page.locator('#result-text .w.st-hint').count(), 5, 'all five hints taken');
+    await app.page.waitForTimeout(800);
+    const best = (await app.session()).pages[0].best;
+    assert.equal(best.errors, 0, 'hinted words said well are no errors: ' + JSON.stringify(best));
+    assert.equal(best.hint, 5);
+    // (The test browser has no real speech voice: "say the word" errors there are expected.)
+    assert.deepEqual(app.errors.filter((e) => !/SpeechSynthesis/.test(e)), []);
   } finally { await app.close(); }
 });

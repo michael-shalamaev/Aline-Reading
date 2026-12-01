@@ -73,9 +73,10 @@ function storySchema() {
           properties: {
             text: { type: 'STRING' },
             hardWords: { type: 'ARRAY', items: { type: 'STRING' } },
+            hardWordsHe: { type: 'ARRAY', items: { type: 'STRING' } },
             question: question
           },
-          required: ['text', 'hardWords', 'question']
+          required: ['text', 'hardWords', 'hardWordsHe', 'question']
         }
       },
       finalQuestions: { type: 'ARRAY', items: question }
@@ -108,6 +109,7 @@ function storyPrompt(child, topic, withQuestions) {
     '- Dialogue is allowed, with plain double quotes.',
     '',
     'For each page: hardWords = 4 or 5 words from that page that may be hard to read, copied exactly as they appear.',
+    'For each page: hardWordsHe = the Hebrew meaning of each hard word as used on that page, in the same order (one to three Hebrew words each).',
     withQuestions
       ? 'For each page: one simple multiple-choice question about that page, 4 options, answer = index 0-3 of the correct option. Vary the position of the correct answer.'
       : 'For each page: a question is still required by the format; make it simple.',
@@ -205,11 +207,18 @@ function validateStory(s, child) {
     total += words.length;
     var present = {};
     words.forEach(function (w) { present[normWord(w)] = w; });
-    var hard = (p.hardWords || [])
-      .map(function (w) { return present[normWord(w)]; })
-      .filter(function (w, idx, arr) { return w && arr.indexOf(w) === idx; })
+    // Hard words found on the page, each with its Hebrew meaning (by position; may be missing).
+    var he = Array.isArray(p.hardWordsHe) ? p.hardWordsHe : [];
+    var pairs = (p.hardWords || [])
+      .map(function (w, k) { return { w: present[normWord(w)], he: String(he[k] || '').trim().slice(0, 40) }; })
+      .filter(function (x, idx, arr) { return x.w && arr.findIndex(function (y) { return y.w === x.w; }) === idx; })
       .slice(0, 5);
-    return { text: text, hardWords: hard, question: validateQuestion(p.question, 'page ' + (i + 1)) };
+    return {
+      text: text,
+      hardWords: pairs.map(function (x) { return x.w; }),
+      hardWordsHe: pairs.map(function (x) { return x.he; }),
+      question: validateQuestion(p.question, 'page ' + (i + 1))
+    };
   });
   if (total < child.words * 0.6 || total > child.words * 1.5) {
     fail('bad_story', 'Length ' + total + ' far from ' + child.words);
@@ -240,6 +249,7 @@ function publicStory(story, sessId) {
       return {
         text: p.text,
         hardWords: p.hardWords,
+        hardWordsHe: p.hardWordsHe || [],
         question: { q: p.question.q, options: p.question.options, key: answerKey(sessId, 'p' + i, p.question.answer) }
       };
     }),

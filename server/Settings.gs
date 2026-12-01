@@ -30,7 +30,7 @@ var SETTING_DEFS = [
   { key: 'maxErrors', label: 'מספר שגיאות מקסימלי, כשסוג הסף הוא שגיאות', def: 60, type: 'int' },
   { key: 'quizBlocks', label: 'שאלות ההבנה חוסמות מעבר: כן או לא', def: 'לא', type: 'bool' },
   { key: 'quizMinPercent', label: 'אחוז תשובות נכונות מינימלי, כשהשאלות חוסמות', def: 70, type: 'int' },
-  { key: 'hintsPerPage', label: 'רמזים לעמוד במהלך הקריאה. 0 מכבה. כל רמז נספר כשגיאה', def: 3, type: 'int' },
+  { key: 'hintsPerPage', label: 'רמזים במהלך הקריאה: כל מספר מעל 0 מפעיל, בלי הגבלה, ו־0 מכבה. מילה ששמעה ואז אמרה נכון אינה שגיאה', def: 3, type: 'int' },
   { key: 'windowMinutes', label: 'חלון זמן לסיום הסיפור, בדקות', def: 60, type: 'int' },
   { key: 'regenPerDay', label: 'כמה פעמים אפשר להחליף סיפור לפני תחילת הקריאה', def: 3, type: 'int' },
   { key: 'pronThreshold', label: 'רגישות הגייה: ציון מיקרוסופט (0-100) שמתחתיו מילה נספרת כשגיאת הגייה. נמוך = סלחני', def: 55, type: 'int' },

@@ -20,7 +20,7 @@ export function scoreAttempt(pageText, payload, durSec) {
   });
   const ins = Math.max(0, Math.min(ref.length, parseInt(payload.insertions, 10) || 0));
   const n = ref.length;
-  const errors = count.om + count.sub + count.mis + count.hint + ins;
+  const errors = count.om + count.sub + count.mis + ins; // a hint (heard, then said well) is no error
   const minutes = Math.max(durSec, 1) / 60;
   return {
     at: clock.now(),

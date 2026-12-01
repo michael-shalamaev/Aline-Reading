@@ -98,7 +98,7 @@ function fakeStory(prompt, opts) {
     topicUsed: 'dragon',
     topicAdjusted: !!opts.adjust,
     pages: Array.from({ length: opts.wrongPages ? pages - 1 : pages }, (_, k) => ({
-      text: mk(k), hardWords: ['dragon', 'garden', 'NotInText'], question: q(1)
+      text: mk(k), hardWords: ['dragon', 'garden', 'NotInText'], hardWordsHe: ['דרקון', 'גינה', 'לא בטקסט'], question: q(1)
     })),
     finalQuestions: [q(1), q(1), q(1)]
   };
