@@ -64,11 +64,17 @@ test('repeating a word to self-correct and fillers are not insertions', () => {
   assert.equal(summarize(r.statuses, r.insertions).errors, 0);
 });
 
-test('hinted words count as errors even if read', () => {
+test('a hinted word said well is marked as a hint but is no error; not said or said badly, it is', () => {
   const ref = tokenize('A beautiful butterfly landed.');
   const r = alignPage(ref, heard('a beautiful butterfly landed'), new Set([1]));
   assert.equal(r.statuses[1], 'hint');
-  assert.equal(summarize(r.statuses, r.insertions).errors, 1);
+  const sum = summarize(r.statuses, r.insertions);
+  assert.equal(sum.errors, 0);
+  assert.equal(sum.hint, 1, 'still counted as a hint, for the parent');
+  assert.equal(sum.acc, 100);
+  const skipped = alignPage(ref, heard('a butterfly landed'), new Set([1]));
+  assert.equal(skipped.statuses[1], 'om');
+  assert.equal(summarize(skipped.statuses, skipped.insertions).errors, 1);
 });
 
 test('recognizer spelling of a name differs by one letter: still a match', () => {

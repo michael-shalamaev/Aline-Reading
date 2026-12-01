@@ -24,7 +24,7 @@ function scoreAttempt(pageText, payload, durSec) {
   });
   var ins = Math.max(0, Math.min(ref.length, parseInt(payload.insertions, 10) || 0));
   var n = ref.length;
-  var errors = count.om + count.sub + count.mis + count.hint + ins;
+  var errors = count.om + count.sub + count.mis + ins; // a hint (heard, then said well) is no error
   var minutes = Math.max(durSec, 1) / 60;
   return {
     at: Date.now(),

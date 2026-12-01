@@ -58,6 +58,7 @@ test('worker: full day — story, pages, questions, pass; log, pages, hard words
   assert.equal(story.pages.length, 5);
   assert.equal(story.pages[0].question.answer, undefined, 'answers never reach the phone');
   assert.deepEqual(story.pages[0].hardWords, ['dragon', 'garden']);
+  assert.deepEqual(story.pages[0].hardWordsHe, ['דרקון', 'גינה'], 'each hard word with its meaning; dropped with its word');
   assert.ok(s.fetches.some((u) => u.includes('gemini-3.8-flash-lite:generateContent')));
   const fin = await readAll(s, story, { skipPerPage: 2 });
   assert.equal(fin.ok, true, JSON.stringify(fin));

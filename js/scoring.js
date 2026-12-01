@@ -103,7 +103,9 @@ export function alignPage(ref, heard, hinted = new Set(), misBelow = MISPRONOUNC
     if (before && after) statuses[k] = 'ok';
   }
 
-  hinted.forEach((k) => { if (k >= 0 && k < n) statuses[k] = 'hint'; });
+  // A word she heard (a hint) and then said well herself is no error; it is still marked 'hint'
+  // so the parent sees how many she asked for. Not said, or said badly: the usual error.
+  hinted.forEach((k) => { if (k >= 0 && k < n && statuses[k] === 'ok') statuses[k] = 'hint'; });
   return { statuses, insertions, said, extraWords };
 }
 
@@ -145,7 +147,7 @@ export function pageBelow(summary, child, storyWords) {
 export function summarize(statuses, insertions) {
   const c = { ok: 0, om: 0, sub: 0, mis: 0, hint: 0 };
   statuses.forEach((s) => { c[s]++; });
-  const errors = c.om + c.sub + c.mis + c.hint + insertions;
+  const errors = c.om + c.sub + c.mis + insertions; // a hint is no error (see alignPage)
   const n = statuses.length;
   return { ...c, ins: insertions, errors, n, acc: Math.round(Math.max(0, (n - errors) / n) * 1000) / 10 };
 }

@@ -9,13 +9,17 @@ import { reportError } from './report.js';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /** Hard words of the coming page: tap to hear, as many times as wanted. */
-export function renderPrep(el, words, lang) {
+export function renderPrep(el, words, lang, meanings = []) {
   if (!words.length) {
     el.innerHTML = '<p class="muted">אין מילים קשות בעמוד הזה. אפשר להתחיל!</p>';
     return;
   }
-  el.innerHTML = words.map((w) =>
-    `<button type="button" class="chip word-chip" lang="en" data-w="${esc(w)}"><span class="ico">🔊</span>${esc(w)}</button>`
+  // Each word with its Hebrew meaning (when the story has one), to learn it, not only say it.
+  el.innerHTML = words.map((w, k) =>
+    `<button type="button" class="chip word-chip" data-w="${esc(w)}"><span class="ico">🔊</span>` +
+    `<span lang="en" dir="ltr">${esc(w)}</span>` +
+    (meanings[k] ? `<span class="meaning" lang="he" dir="rtl">${esc(meanings[k])}</span>` : '') +
+    `</button>`
   ).join('');
   el.onclick = (e) => {
     const b = e.target.closest('[data-w]');

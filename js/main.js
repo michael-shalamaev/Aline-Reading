@@ -235,7 +235,7 @@ function prepScreen(i) {
   updateHeader();
   const st = story();
   $('prep-label').textContent = `עמוד ${i + 1} מתוך ${st.pages.length}`;
-  renderPrep($('prep-words'), st.pages[i].hardWords, state.child.lang);
+  renderPrep($('prep-words'), st.pages[i].hardWords, state.child.lang, st.pages[i].hardWordsHe || []);
   prefetchToken(); // so the microphone does not wait for the server when she presses "start"
 
   $('go-read').onclick = () => beginPage(i);
@@ -270,11 +270,13 @@ async function readingScreen(i, t0, started) {
   const text = st.pages[i].text;
   const ref = tokenize(text);
   const spans = renderPage($('page-text'), text);
-  const hintsMax = state.child.hintsPerPage;
+  // Hints have no limit: the setting only turns them on (any number above 0) or off (0).
+  // A word heard and then said well is no error.
+  const hintsOn = state.child.hintsPerPage > 0;
   state.hinted = new Set();
   const updateHints = () => {
-    $('hint-info').textContent = hintsMax > 0
-      ? `נתקעים על מילה? לוחצים עליה כדי לשמוע אותה (נשארו ${hintsMax - state.hinted.size}, כל אחת נספרת כטעות)`
+    $('hint-info').textContent = hintsOn
+      ? 'נתקעים על מילה? לוחצים עליה כדי לשמוע אותה, ואז קוראים אותה בקול בעצמך'
       : '';
   };
   updateHints();
@@ -295,8 +297,7 @@ async function readingScreen(i, t0, started) {
   let safety = null;
 
   onWordTap($('page-text'), (idx, word) => {
-    if (hintsMax <= 0 || finished) return;
-    if (!state.hinted.has(idx) && state.hinted.size >= hintsMax) return;
+    if (!hintsOn || finished) return;
     if (!state.hinted.has(idx)) {
       state.hinted.add(idx);
       markHint(spans, idx);
@@ -481,11 +482,12 @@ async function readingScreen(i, t0, started) {
 function resultScreen(i, res, statuses, said = {}, extraWords = []) {
   const st = story();
   const a = res.attempt;
-  $('result-score').textContent = `${a.acc}%`;
-  $('result-score').className = 'score ' + (res.below ? 'low' : 'high');
-  $('result-line').textContent = (res.below ? 'העמוד הזה היה קשה.' : 'כל הכבוד!') +
-    ` ${a.errors} טעויות מתוך ${a.n} מילים.` + (res.canRetry ? ' אפשר לקרוא אותו שוב פעם אחת.' : '');
-  $('result-kinds').textContent = errorKinds(a);
+  // No score or counts after a page (they discouraged her): those wait for the summary.
+  // The marked words, the practice and the second try stay.
+  $('result-score').hidden = true;
+  $('result-kinds').hidden = true;
+  $('result-line').textContent = (res.below ? 'העמוד הזה היה מאתגר. אפשר לתרגל את המילים המסומנות.' : 'כל הכבוד!') +
+    (res.canRetry ? ' אפשר לקרוא אותו שוב פעם אחת.' : '');
   // Extra words are not in the text, so they cannot be coloured there: list what was heard.
   $('result-extra').hidden = !extraWords.length;
   $('result-extra').innerHTML = extraWords.length
