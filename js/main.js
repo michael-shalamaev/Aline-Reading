@@ -8,6 +8,7 @@ import { tokenize } from './text.js';
 import { alignPage, followPosition, summarize, pageBelow } from './scoring.js';
 import { renderPage, setPosition, markHint, showStatuses, onWordTap } from './reader.js';
 import { renderPrep, renderPractice } from './practice.js';
+import { loadGlossary, showMeaning, hideMeaning } from './glossary.js';
 import { askQuestion } from './quiz.js';
 import { checkAnswer } from './answers.js';
 import { startReading, loadSdk, setToken, prefetchToken } from './speech.js';
@@ -225,6 +226,7 @@ function previewScreen() {
   $('other-story').hidden = state.session.regenLeft <= 0;
   $('other-story').onclick = topicScreen;
   $('start-reading').onclick = () => prepScreen(0);
+  loadGlossary(state.session); // meanings of every word, ready before she reads
   show('preview');
 }
 
@@ -232,6 +234,8 @@ function previewScreen() {
 
 function prepScreen(i) {
   state.page = i;
+  hideMeaning();
+  loadGlossary(state.session); // (no-op when already here or on its way)
   updateHeader();
   const st = story();
   $('prep-label').textContent = `עמוד ${i + 1} מתוך ${st.pages.length}`;
@@ -304,6 +308,7 @@ async function readingScreen(i, t0, started) {
       updateHints();
     }
     speak(word, state.child.lang);
+    showMeaning(spans[idx], i, word);
   });
 
   let session = null;
@@ -497,7 +502,9 @@ function resultScreen(i, res, statuses, said = {}, extraWords = []) {
   showStatuses(spans, statuses, said);
   $('result-text').onclick = (e) => {
     const w = e.target.closest('.w');
-    if (w) speak(w.textContent, state.child.lang);
+    if (!w) return;
+    speak(w.textContent, state.child.lang);
+    showMeaning(w, i, w.textContent);
   };
   currentPractice = renderPractice($('practice'), res.errWords, state.child.lang, state.child.pronThreshold ?? undefined);
   $('retry-box').hidden = !res.canRetry;
