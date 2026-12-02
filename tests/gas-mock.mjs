@@ -173,6 +173,16 @@ export function loadServer(options = {}) {
           if (options.blockTopic && prompt.includes(options.blockTopic)) {
             return reply(200, { promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } });
           }
+          if (prompt.includes('every distinct word')) {
+            // A glossary: each word of each page, with a made-up "meaning" (or none, for options.glossaryGaps).
+            const pages = [...prompt.matchAll(/^Page \d+: (.*)$/gm)].map((m) => ({
+              words: [...new Set((m[1].match(/[A-Za-z']+/g) || []).map((w) => w.toLowerCase()))]
+                .filter((w) => !(options.glossaryGaps || []).includes(w))
+                .map((w) => ({ w, he: 'פירוש-' + w }))
+            }));
+            if (options.glossaryFails) return reply(503, '{"error":{"status":"UNAVAILABLE"}}');
+            return reply(200, { candidates: [{ content: { parts: [{ text: JSON.stringify({ pages }) }] } }] });
+          }
           const short = shortLeft > 0;
           if (short) shortLeft--;
           const story = fakeStory(prompt, { ...options, short });

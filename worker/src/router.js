@@ -6,6 +6,7 @@ import { ensureSchema, findSession, findOrCreateSession, updateSession } from '.
 import { authChild } from './auth.js';
 import { publicSettings } from './settings.js';
 import { generateStory } from './stories.js';
+import { makeGlossary } from './glossary.js';
 import { issueSpeechToken } from './speech.js';
 import { scoreAttempt, pageBelowBar, bestIndex, summaryOfAttempt, finalResult, MAX_ATTEMPTS } from './scoring.js';
 import { blankState, resetProgress, checkWindow, publicSession } from './sessions.js';
@@ -13,7 +14,8 @@ import { report, flushReports } from './reports.js';
 
 const ACTIONS = {
   ping: actPing, init: actInit, newStory: actNewStory, startPage: actStartPage, speechToken: actSpeechToken,
-  submitPage: actSubmitPage, answer: actAnswer, practice: actPractice, finish: actFinish, clientError: actClientError
+  submitPage: actSubmitPage, answer: actAnswer, practice: actPractice, finish: actFinish, clientError: actClientError,
+  glossary: actGlossary
 };
 
 // Expected refusals (page_not_allowed, too_early...) are not errors; these are.
@@ -180,6 +182,26 @@ async function actStartPage(env, child, req) {
     }
   }
   return out;
+}
+
+/**
+ * The meaning of every word of the current story (asked for in the background once the
+ * story is shown). Made once and kept with the story; a story replaced meanwhile keeps none.
+ */
+async function actGlossary(env, child, req) {
+  const load = loader(env, child, req.extra, true);
+  const sess = await load();
+  if (!sess || !sess.story) fail('no_story', 'No story yet');
+  if (sess.story.glossary) return { glossary: sess.story.glossary };
+  const firstText = sess.story.pages[0].text;
+  const glossary = await makeGlossary(env, sess.story);
+  await updateSession(env.DB, load, async (s) => {
+    if (s && s.story && s.story.pages[0].text === firstText && !s.story.glossary) {
+      s.story.glossary = glossary;
+      s.dirty = true;
+    }
+  });
+  return { glossary };
 }
 
 async function actSpeechToken(env) {

@@ -257,6 +257,27 @@ test('worker: a story shorter than asked is written again once; with no time lef
   assert.ok(st.data.story.wordCount < target * 0.85);
 });
 
+test('worker: the glossary — every word of the story with its meaning, per page, made once and kept', async () => {
+  const s = loadWorker();
+  assert.equal((await s.k({ action: 'glossary' })).error.code, 'no_story');
+  const story = (await s.k({ action: 'newStory', topic: 'dragons' })).data.story;
+  const before = s.fetches.filter((f) => f.startsWith('model:')).length;
+  const g = await s.k({ action: 'glossary' });
+  assert.equal(g.ok, true, JSON.stringify(g.error));
+  assert.equal(g.data.glossary.length, story.pages.length);
+  assert.equal(g.data.glossary[0].dragon, 'פירוש-dragon');
+  assert.equal(g.data.glossary[0].notinpage, undefined);
+  assert.equal(s.fetches.filter((f) => f.startsWith('model:')).length, before + 1);
+  const again = await s.k({ action: 'glossary' });
+  assert.deepEqual(again.data.glossary, g.data.glossary);
+  assert.equal(s.fetches.filter((f) => f.startsWith('model:')).length, before + 1, 'kept: Gemini is not asked again');
+  assert.equal((await s.k({ action: 'init' })).data.session.story.glossary, undefined, 'not sent with the story itself');
+  // A new story (replaced before reading) gets its own glossary.
+  await s.k({ action: 'newStory', topic: 'cats' });
+  await s.k({ action: 'glossary' });
+  assert.equal(s.fetches.filter((f) => f.startsWith('model:')).length, before + 3);
+});
+
 test('worker: busy model skipped; all busy → clear error, logged; topic refused → topic_blocked', async () => {
   let s = loadWorker({ busyModels: ['gemini-3.8-flash-lite'] });
   assert.equal((await s.k({ action: 'newStory', topic: 'x' })).ok, true);

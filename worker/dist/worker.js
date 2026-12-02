@@ -4,7 +4,7 @@
 const __util = (() => {
 // util.js — shared helpers for the Cloudflare server. Mirrors server/Util.gs.
 
-const SERVER_VERSION = '2.0.4';
+const SERVER_VERSION = '2.0.5';
 const TIME_ZONE = 'Asia/Jerusalem';
 
 /** The clock, replaceable in tests. */
@@ -510,8 +510,8 @@ async function generateStory(env, child, topic, withQuestions) {
 
 const GEMINI_TRY_NEXT = new Set([404, 429, 500, 503]);
 
-async function geminiRequest(env, model, prompt, lowThinking, timeoutMs) {
-  const config = { responseMimeType: 'application/json', responseSchema: storySchema(), temperature: 1 };
+async function geminiRequest(env, model, prompt, lowThinking, timeoutMs, schema) {
+  const config = { responseMimeType: 'application/json', responseSchema: schema || storySchema(), temperature: 1 };
   if (lowThinking) config.thinkingConfig = { thinkingLevel: 'low' };
   return fetch(GEMINI_BASE + '/models/' + model + ':generateContent', {
     method: 'POST',
@@ -523,7 +523,12 @@ async function geminiRequest(env, model, prompt, lowThinking, timeoutMs) {
 
 const isTimeout = (e) => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
 
-async function callGemini(env, prompt, deadline, startWith = null) {
+/** Any JSON answer from Gemini, with the same models, time limits and fallbacks as a story. */
+function askGemini(env, prompt, schema, deadline) {
+  return callGemini(env, prompt, deadline, null, schema);
+}
+
+async function callGemini(env, prompt, deadline, startWith = null, schema = null) {
   if (!env.GEMINI_API_KEY) fail('config_missing', 'GEMINI_API_KEY not set');
   let models = await geminiModels(env);
   if (startWith && models.includes(startWith)) models = [startWith].concat(models.filter((m) => m !== startWith));
@@ -535,9 +540,9 @@ async function callGemini(env, prompt, deadline, startWith = null) {
     const started = Date.now();
     let res, body;
     try {
-      res = await geminiRequest(env, model, prompt, true, limit);
+      res = await geminiRequest(env, model, prompt, true, limit, schema);
       // A model that rejects the thinking field: once more without it, in what is left of the same limit.
-      if (res.status === 400) res = await geminiRequest(env, model, prompt, false, Math.max(1000, limit - (Date.now() - started)));
+      if (res.status === 400) res = await geminiRequest(env, model, prompt, false, Math.max(1000, limit - (Date.now() - started)), schema);
       body = await res.text();
     } catch (e) {
       if (!isTimeout(e)) throw e;
@@ -628,7 +633,73 @@ function publicStory(story, sessId) {
   };
 }
 
-return { geminiModels, storyPrompt, generateStory, validateStory, publicStory };
+return { geminiModels, storyPrompt, generateStory, askGemini, validateStory, publicStory };
+})();
+
+// ---- glossary.js ----
+const __glossary = (() => {
+// glossary.js — the Hebrew meaning of every word of a story, as used on its page, so a word
+// the child taps while reading shows its meaning at once. Made in the background right
+// after the story is shown, and kept with the story.
+
+const { askGemini } = __stories;
+const { tokenize, normWord } = __util;
+const GLOSSARY_BUDGET_MS = 60000;
+
+function glossarySchema() {
+  return {
+    type: 'OBJECT',
+    properties: {
+      pages: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            words: {
+              type: 'ARRAY',
+              items: { type: 'OBJECT', properties: { w: { type: 'STRING' }, he: { type: 'STRING' } }, required: ['w', 'he'] }
+            }
+          },
+          required: ['words']
+        }
+      }
+    },
+    required: ['pages']
+  };
+}
+
+function glossaryPrompt(story) {
+  return [
+    'Below is a children\'s story in English, page by page.',
+    'For each page, in order, list every distinct word that appears on that page (as written, in lowercase),',
+    'with its meaning in Hebrew as used in that sentence: one to three Hebrew words.',
+    'Do not skip any word, also short ones. For names of people or places, write the name in Hebrew letters.',
+    '',
+    ...story.pages.map((p, i) => 'Page ' + (i + 1) + ': ' + p.text)
+  ].join('\n');
+}
+
+/** Per page: { word in lowercase: Hebrew meaning }, only for words that are on that page. */
+function validateGlossary(raw, story) {
+  const pages = (raw && Array.isArray(raw.pages)) ? raw.pages : [];
+  return story.pages.map((p, i) => {
+    const onPage = new Set(tokenize(p.text).map(normWord));
+    const out = {};
+    for (const e of ((pages[i] && pages[i].words) || [])) {
+      const w = normWord(String((e && e.w) || ''));
+      const he = String((e && e.he) || '').trim().slice(0, 40);
+      if (w && he && onPage.has(w) && !out[w]) out[w] = he;
+    }
+    return out;
+  });
+}
+
+async function makeGlossary(env, story) {
+  const raw = await askGemini(env, glossaryPrompt(story), glossarySchema(), Date.now() + GLOSSARY_BUDGET_MS);
+  return validateGlossary(raw, story);
+}
+
+return { glossaryPrompt, validateGlossary, makeGlossary };
 })();
 
 // ---- speech.js ----
@@ -832,13 +903,15 @@ const { ensureSchema, findSession, findOrCreateSession, updateSession } = __stor
 const { authChild } = __auth;
 const { publicSettings } = __settings;
 const { generateStory } = __stories;
+const { makeGlossary } = __glossary;
 const { issueSpeechToken } = __speech;
 const { scoreAttempt, pageBelowBar, bestIndex, summaryOfAttempt, finalResult, MAX_ATTEMPTS } = __scoring;
 const { blankState, resetProgress, checkWindow, publicSession } = __sessions;
 const { report, flushReports } = __reports;
 const ACTIONS = {
   ping: actPing, init: actInit, newStory: actNewStory, startPage: actStartPage, speechToken: actSpeechToken,
-  submitPage: actSubmitPage, answer: actAnswer, practice: actPractice, finish: actFinish, clientError: actClientError
+  submitPage: actSubmitPage, answer: actAnswer, practice: actPractice, finish: actFinish, clientError: actClientError,
+  glossary: actGlossary
 };
 
 // Expected refusals (page_not_allowed, too_early...) are not errors; these are.
@@ -1005,6 +1078,26 @@ async function actStartPage(env, child, req) {
     }
   }
   return out;
+}
+
+/**
+ * The meaning of every word of the current story (asked for in the background once the
+ * story is shown). Made once and kept with the story; a story replaced meanwhile keeps none.
+ */
+async function actGlossary(env, child, req) {
+  const load = loader(env, child, req.extra, true);
+  const sess = await load();
+  if (!sess || !sess.story) fail('no_story', 'No story yet');
+  if (sess.story.glossary) return { glossary: sess.story.glossary };
+  const firstText = sess.story.pages[0].text;
+  const glossary = await makeGlossary(env, sess.story);
+  await updateSession(env.DB, load, async (s) => {
+    if (s && s.story && s.story.pages[0].text === firstText && !s.story.glossary) {
+      s.story.glossary = glossary;
+      s.dirty = true;
+    }
+  });
+  return { glossary };
 }
 
 async function actSpeechToken(env) {

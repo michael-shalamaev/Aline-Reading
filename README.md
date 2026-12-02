@@ -29,7 +29,8 @@ with a 10-minute token that the script issues.
 | `scoring.js` | Aligning heard words to the page (omissions, insertions, mispronunciations), live position |
 | `text.js` | Word splitting (must match `server/Util.gs`) |
 | `reader.js` | Page rendering and word colours |
-| `practice.js` | Hard words before a page, practice after it |
+| `practice.js` | Hard words before a page, with their Hebrew meaning; practice after it |
+| `glossary.js` | Hebrew meaning of a tapped word, in a bubble; fetched in the background when the story is shown |
 | `quiz.js` | Comprehension questions |
 | `tts.js` | Saying a word out loud |
 | `debug.js` | Diagnostics log (always kept in memory) and panel (`&debug=1`) |
@@ -70,6 +71,7 @@ in the background, with retries. Setup guide (Hebrew): [docs/CLOUDFLARE.md](docs
 | `store.js` | D1 tables, sessions with an optimistic lock, small cached values |
 | `sessions.js` | Daily session, time window, what the phone sees |
 | `stories.js` | Gemini prompt, model fallback, validation |
+| `glossary.js` | Hebrew meaning of every word of a story, made once in the background |
 | `speech.js` | Microsoft token |
 | `scoring.js` | Counting, pass rules, best attempt |
 | `reports.js` | Rows and mails waiting for the sheet, sent in order with retries |

@@ -73,7 +73,7 @@ export function hasCode() {
  * pre-flight request, which Apps Script does not answer.
  */
 // Safe to send twice: the server recognises a repeat (attemptId, first answer wins) or only reads.
-const RETRY_SAFE = new Set(['init', 'speechToken', 'startPage', 'submitPage', 'answer', 'finish']);
+const RETRY_SAFE = new Set(['init', 'speechToken', 'startPage', 'submitPage', 'answer', 'finish', 'glossary']);
 // Worth one more try: no answer, Google's own error page instead of ours, or the lock was busy.
 const RETRY_ON = new Set(['timeout', 'network', 'server_html', 'busy', 'wrong_answer']);
 const RETRY_DELAY_MS = 1500;
@@ -249,6 +249,7 @@ export async function callOnce(action, payload = {}) {
 /** Tokens never go into the log (the log can be copied and sent). */
 function redact(action, data) {
   if (action === 'speechToken') return '[token]';
+  if (action === 'glossary') return '[' + ((data && data.glossary) || []).length + ' pages of meanings]'; // long, and no help in a report
   if (data && data.speech) return { ...data, speech: data.speech.token ? '[token]' : null };
   return data;
 }

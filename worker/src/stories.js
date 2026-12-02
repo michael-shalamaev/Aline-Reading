@@ -135,8 +135,8 @@ export async function generateStory(env, child, topic, withQuestions) {
 
 const GEMINI_TRY_NEXT = new Set([404, 429, 500, 503]);
 
-async function geminiRequest(env, model, prompt, lowThinking, timeoutMs) {
-  const config = { responseMimeType: 'application/json', responseSchema: storySchema(), temperature: 1 };
+async function geminiRequest(env, model, prompt, lowThinking, timeoutMs, schema) {
+  const config = { responseMimeType: 'application/json', responseSchema: schema || storySchema(), temperature: 1 };
   if (lowThinking) config.thinkingConfig = { thinkingLevel: 'low' };
   return fetch(GEMINI_BASE + '/models/' + model + ':generateContent', {
     method: 'POST',
@@ -148,7 +148,12 @@ async function geminiRequest(env, model, prompt, lowThinking, timeoutMs) {
 
 const isTimeout = (e) => e && (e.name === 'TimeoutError' || e.name === 'AbortError');
 
-async function callGemini(env, prompt, deadline, startWith = null) {
+/** Any JSON answer from Gemini, with the same models, time limits and fallbacks as a story. */
+export function askGemini(env, prompt, schema, deadline) {
+  return callGemini(env, prompt, deadline, null, schema);
+}
+
+async function callGemini(env, prompt, deadline, startWith = null, schema = null) {
   if (!env.GEMINI_API_KEY) fail('config_missing', 'GEMINI_API_KEY not set');
   let models = await geminiModels(env);
   if (startWith && models.includes(startWith)) models = [startWith].concat(models.filter((m) => m !== startWith));
@@ -160,9 +165,9 @@ async function callGemini(env, prompt, deadline, startWith = null) {
     const started = Date.now();
     let res, body;
     try {
-      res = await geminiRequest(env, model, prompt, true, limit);
+      res = await geminiRequest(env, model, prompt, true, limit, schema);
       // A model that rejects the thinking field: once more without it, in what is left of the same limit.
-      if (res.status === 400) res = await geminiRequest(env, model, prompt, false, Math.max(1000, limit - (Date.now() - started)));
+      if (res.status === 400) res = await geminiRequest(env, model, prompt, false, Math.max(1000, limit - (Date.now() - started)), schema);
       body = await res.text();
     } catch (e) {
       if (!isTimeout(e)) throw e;

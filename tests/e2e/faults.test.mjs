@@ -2,7 +2,7 @@
 // Run: npm run test:e2e
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp, toFirstPage, readPage } from './harness.mjs';
+import { startApp, toFirstPage, readPage, BACKEND } from './harness.mjs';
 import { tokenize } from '../../js/text.js';
 
 const attemptsOf = async (app, i) => (await app.session()).pages[i].attempts;
@@ -533,6 +533,33 @@ test('prep words show their meaning; hints have no limit and a hint said well is
     assert.equal(best.errors, 0, 'hinted words said well are no errors: ' + JSON.stringify(best));
     assert.equal(best.hint, 5);
     // (The test browser has no real speech voice: "say the word" errors there are expected.)
+    assert.deepEqual(app.errors.filter((e) => !/SpeechSynthesis/.test(e)), []);
+  } finally { await app.close(); }
+});
+
+test('a tapped word shows its meaning at once, in a bubble that moves nothing (new server)', async () => {
+  const app = await startApp();
+  try {
+    await toFirstPage(app);
+    await app.page.evaluate(() => { window.__fakeReading = { skip: [], mis: [], perWordMs: 150 }; });
+    await app.page.click('#go-read');
+    await app.screen('reading');
+    await app.page.waitForFunction(() => !document.querySelector('#done-reading').disabled);
+    const before = await app.page.$eval('#page-text', (e) => e.getBoundingClientRect().height);
+    const word = (await app.page.textContent('#page-text .w[data-i="3"]')).toLowerCase().replace(/['’]/g, '');
+    const t0 = Date.now();
+    await app.page.click('#page-text .w[data-i="3"]');
+    if (BACKEND === 'worker') {
+      await app.page.waitForSelector('.gloss:not([hidden])', { timeout: 1000 });
+      assert.equal(await app.page.textContent('.gloss'), 'פירוש-' + word);
+      assert.ok(Date.now() - t0 < 1000, 'at once: it was already on the phone');
+      assert.equal(await app.page.$eval('#page-text', (e) => e.getBoundingClientRect().height), before, 'the text did not move');
+      await app.page.waitForSelector('.gloss', { state: 'hidden', timeout: 5000 }); // goes away by itself
+    } else {
+      await app.page.waitForTimeout(500);
+      assert.equal(await app.page.isVisible('.gloss'), false, 'the old server has no glossary: nothing shows, nothing breaks');
+    }
+    await app.screen('result', 30000);
     assert.deepEqual(app.errors.filter((e) => !/SpeechSynthesis/.test(e)), []);
   } finally { await app.close(); }
 });
