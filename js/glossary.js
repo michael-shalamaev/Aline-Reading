@@ -19,9 +19,9 @@ const keyOf = (sess) => (sess && sess.story ? [sess.id, sess.story.title, sess.s
 export function loadGlossary(sess) {
   const key = keyOf(sess);
   if (unsupported || !key || (current.key === key && (current.pages || current.pending))) return;
-  const mine = { key, pages: null, pending: true, failed: false };
+  const mine = { key, pages: null, pending: true, failed: false, done: null };
   current = mine;
-  call('glossary', { extra: !!sess.extra })
+  mine.done = call('glossary', { extra: !!sess.extra })
     .then((d) => { mine.pages = (d && d.glossary) || []; log('glossary', 'ready', mine.pages.length + ' pages'); })
     .catch((e) => {
       mine.failed = true;
@@ -34,8 +34,14 @@ export function loadGlossary(sess) {
     });
 }
 
+/** Runs fn once the meanings are here (or failed); at once when nothing is on its way. */
+export function afterGlossary(fn) {
+  if (current.pending && current.done) current.done.then(fn, fn);
+  else fn();
+}
+
 /** The meaning, null when there is none, undefined while still on its way. */
-function meaningOf(page, word) {
+export function meaningOf(page, word) {
   if (!current.pages) return current.failed ? null : undefined;
   const p = current.pages[page];
   return (p && p[normWord(word)]) || null;

@@ -7,8 +7,8 @@ import { state, story, pageCount, nextStep } from './state.js';
 import { tokenize } from './text.js';
 import { alignPage, followPosition, summarize, pageBelow } from './scoring.js';
 import { renderPage, setPosition, markHint, showStatuses, onWordTap } from './reader.js';
-import { renderPrep, renderPractice } from './practice.js';
-import { loadGlossary, showMeaning, hideMeaning } from './glossary.js';
+import { renderPrep, renderHeardWords } from './practice.js';
+import { loadGlossary, showMeaning, hideMeaning, meaningOf, afterGlossary } from './glossary.js';
 import { askQuestion } from './quiz.js';
 import { checkAnswer } from './answers.js';
 import { startReading, loadSdk, setToken, prefetchToken } from './speech.js';
@@ -488,7 +488,7 @@ function resultScreen(i, res, statuses, said = {}, extraWords = []) {
   const st = story();
   const a = res.attempt;
   // No score or counts after a page (they discouraged her): those wait for the summary.
-  // The marked words, the practice and the second try stay.
+  // The marked words and the second try stay.
   $('result-score').hidden = true;
   $('result-kinds').hidden = true;
   $('result-line').textContent = (res.below ? 'העמוד הזה היה מאתגר. אפשר לתרגל את המילים המסומנות.' : 'כל הכבוד!') +
@@ -506,14 +506,16 @@ function resultScreen(i, res, statuses, said = {}, extraWords = []) {
     speak(w.textContent, state.child.lang);
     showMeaning(w, i, w.textContent);
   };
-  currentPractice = renderPractice($('practice'), res.errWords, state.child.lang, state.child.pronThreshold ?? undefined);
+  // At the bottom: the words she tapped to hear while reading, to hear again, with their meaning.
+  const pageWords = tokenize(st.pages[i].text);
+  const heardWords = [...state.hinted].sort((a, b) => a - b).map((k) => pageWords[k]).filter(Boolean);
+  const refreshMeanings = renderHeardWords($('practice'), heardWords, state.child.lang, (w) => meaningOf(i, w));
+  afterGlossary(refreshMeanings);
   $('retry-box').hidden = !res.canRetry;
   $('retry-btn').disabled = true;
   $('after-result').disabled = true;
   show('result');
 }
-
-let currentPractice = null;
 
 /** "2 דילוגים · 1 מילה אחרת · 3 הגייה": which kinds of errors, so a skip is never a mystery. */
 function errorKinds(a) {
@@ -531,9 +533,8 @@ function resultActions(i, res) {
   $('retry-box').hidden = !res.canRetry;
   $('retry-btn').disabled = false;
   $('after-result').disabled = false;
-  $('retry-btn').onclick = () => { currentPractice.flush(); beginPage(i); };
+  $('retry-btn').onclick = () => beginPage(i);
   $('after-result').onclick = () => {
-    currentPractice.flush();
     if (state.session.questions) questionScreen(i);
     else nextAfterPage(i);
   };

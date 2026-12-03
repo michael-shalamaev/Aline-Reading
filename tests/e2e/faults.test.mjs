@@ -560,6 +560,12 @@ test('a tapped word shows its meaning at once, in a bubble that moves nothing (n
       assert.equal(await app.page.isVisible('.gloss'), false, 'the old server has no glossary: nothing shows, nothing breaks');
     }
     await app.screen('result', 30000);
+    // Under the result: the words she asked to hear (only those), to hear again, with their meaning.
+    assert.match(await app.page.textContent('#practice h3'), /המילים שביקשת לשמוע/);
+    assert.equal(await app.page.locator('#practice li').count(), 1);
+    assert.equal((await app.page.textContent('#practice .pw')).toLowerCase().replace(/['’]/g, ''), word);
+    assert.equal(await app.page.locator('#practice [data-act="try"]').count(), 0, 'no more trying each missed word');
+    if (BACKEND === 'worker') assert.equal(await app.page.textContent('#practice .meaning'), 'פירוש-' + word);
     assert.deepEqual(app.errors.filter((e) => !/SpeechSynthesis/.test(e)), []);
   } finally { await app.close(); }
 });
