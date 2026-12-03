@@ -1,10 +1,6 @@
-// practice.js — hard words before a page, and practising missed words after it.
+// practice.js — hard words before a page, and the words she asked to hear after it.
 
 import { speak } from './tts.js';
-import { checkWord } from './speech.js';
-import { call } from './api.js';
-import { log } from './debug.js';
-import { reportError } from './report.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -28,55 +24,35 @@ export function renderPrep(el, words, lang, meanings = []) {
 }
 
 /**
- * Missed words after a page: hear it, try it. Does not change the score.
- * Results are sent to the server when the child moves on.
+ * After a page: the words she tapped to hear while reading, each with a button to hear it
+ * again and its Hebrew meaning. meaning(word) gives the meaning, '' while it is on its way.
+ * Returns refresh(), to fill in meanings that arrive later.
  */
-export function renderPractice(el, errWords, lang, misBelow) {
+export function renderHeardWords(el, words, lang, meaning) {
   const seen = new Set();
-  const words = errWords.map((e) => e.w).filter((w) => {
+  const list = words.filter((w) => {
     const k = w.toLowerCase();
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   });
-  const results = new Map();
-  if (!words.length) {
+  if (!list.length) {
     el.innerHTML = '';
-    return { flush: () => {} };
+    return () => {};
   }
-  el.innerHTML = '<h3>בואו נתרגל את המילים האלה</h3><ul class="practice">' + words.map((w, i) =>
-    `<li data-i="${i}"><span class="pw" lang="en">${esc(w)}</span>
+  el.innerHTML = '<h3>המילים שביקשת לשמוע</h3><ul class="practice">' + list.map((w, i) =>
+    `<li data-i="${i}"><span class="pw" lang="en" dir="ltr">${esc(w)}</span>
       <button type="button" class="icon-btn" data-act="hear" aria-label="שמיעה">🔊</button>
-      <button type="button" class="icon-btn" data-act="try" aria-label="ניסיון">🎤</button>
-      <span class="verdict" aria-live="polite"></span></li>`).join('') + '</ul>';
-
-  el.onclick = async (e) => {
-    const btn = e.target.closest('[data-act]');
-    if (!btn) return;
-    const li = btn.closest('li');
-    const word = words[Number(li.dataset.i)];
-    const verdict = li.querySelector('.verdict');
-    if (btn.dataset.act === 'hear') return speak(word, lang);
-    btn.disabled = true;
-    verdict.textContent = 'מקשיבים…';
-    try {
-      const r = await checkWord(word, lang, misBelow);
-      results.set(word, r.ok || results.get(word) === true);
-      verdict.textContent = r.ok ? '✓ מצוין!' : (r.heard ? `✗ שמעתי "${r.heard}". עוד פעם?` : '✗ לא שמעתי. עוד פעם?');
-      verdict.className = 'verdict ' + (r.ok ? 'good' : 'bad');
-    } catch (err) {
-      log('practice', 'check failed', String(err));
-      verdict.textContent = 'משהו לא עבד, נסו שוב';
-    } finally {
-      btn.disabled = false;
-    }
+      <span class="meaning" lang="he" dir="rtl"></span></li>`).join('') + '</ul>';
+  el.onclick = (e) => {
+    const btn = e.target.closest('[data-act="hear"]');
+    if (btn) speak(list[Number(btn.closest('li').dataset.i)], lang);
   };
-
-  return {
-    flush() {
-      if (!results.size) return;
-      const list = Array.from(results, ([word, ok]) => ({ word, ok }));
-      call('practice', { results: list }).catch((e) => { log('practice', 'save failed', String(e)); reportError('practice', e, 'result'); });
-    }
+  const refresh = () => {
+    el.querySelectorAll('li').forEach((li) => {
+      li.querySelector('.meaning').textContent = meaning(list[Number(li.dataset.i)]) || '';
+    });
   };
+  refresh();
+  return refresh;
 }
