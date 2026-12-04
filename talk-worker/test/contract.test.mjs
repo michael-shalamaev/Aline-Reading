@@ -13,11 +13,11 @@ function files(dir) {
   for (const name of readdirSync(new URL(dir, root))) {
     const rel = dir + name;
     if (statSync(new URL(rel, root)).isDirectory()) out.push(...files(rel + '/'));
-    else if (/\.(js|mjs|html|css)$/.test(name)) out.push(rel);
+    else if (/\.(js|mjs|html|css|gs)$/.test(name)) out.push(rel);
   }
   return out;
 }
-const TALK_CODE = [...files('talk/'), ...files('talk-worker/src/')];
+const TALK_CODE = [...files('talk/'), ...files('talk-worker/src/'), ...files('talk-worker/bridge/')];
 const read = (f) => readFileSync(new URL(f, root), 'utf8');
 
 test('a talk change touches only talk/, talk-worker/ and docs/talk/', (t) => {

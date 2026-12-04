@@ -1,0 +1,202 @@
+// simulation.test.mjs — spec ch. 14, "a test without Alin": 15 sessions with made-up analyses,
+// including an interrupted session, a 10-day break and a check at 65%. Everything runs for real
+// (server code, a real SQLite as D1, the sheet's script on an in-memory sheet); only the analysis
+// is made up (TEST_ANALYSIS=1, which is never set on the real server).
+// After every session: the state in the database and the rows in the sheet are checked.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { makeGas, bridgeFetch } from './gas.mjs';
+import { makeEnv, post, worker, clock } from './harness.mjs';
+import { getLearner } from '../src/store.js';
+
+const DAY0 = Date.UTC(2027, 0, 1, 10); // 12:00 in Israel
+const at = (d, extraMin = 0) => DAY0 + d * 86400000 + extraMin * 60000;
+
+function setup() {
+  const gas = makeGas();
+  gas.ctx.setup();
+  const net = { calls: 0, down: false };
+  globalThis.fetch = bridgeFetch(gas, net);
+  const env = makeEnv({ BRIDGE_URL: 'https://script.google.test/exec', BRIDGE_SECRET: gas.props.get('BRIDGE_SECRET'), TALK_CODES: '', TEST_ANALYSIS: '1' });
+  const s = gas.sheet('הגדרות').getDataRange().getValues();
+  const codes = s.find((r) => r[0] === 'code');
+  return { gas, env, net, alin: codes[2], abba: codes[3] };
+}
+
+const ok = (structures = {}, extra = {}) => ({ goalMet: true, structures, errors: [], reviewResults: [], ...extra });
+
+test('15 sessions: the state in the database and the sheet follow the rules at every step', async () => {
+  const { gas, env, net, alin, abba } = setup();
+  const state = async () => (await getLearner(env.DB, alin)).state;
+  const sheetState = () => gas.sheet('מצב').rows().find((r) => r[0] === 'אלין');
+  const structRow = (id) => gas.sheet('מבנים').rows().find((r) => r[0] === 'אלין' && r[1] === id);
+  let n = 0;
+
+  /** One session: start on day d, end after `min` minutes with this analysis. */
+  async function session(d, analysis, { min = 30, interrupted = false, expect } = {}) {
+    clock.now = () => at(d);
+    const st = await post(env, '/api/start', { code: alin });
+    assert.equal(st.json.ok, true, JSON.stringify(st.json.error));
+    const plan = st.json.data;
+    if (expect) for (const [k, v] of Object.entries(expect)) assert.deepEqual(plan[k], v, `session ${n + 1}: ${k}`);
+    clock.now = () => at(d, min);
+    const end = await post(env, '/api/end', { code: alin, sessionId: plan.sessionId, durationSec: min * 60, interrupted, analysis });
+    assert.equal(end.json.ok, true, JSON.stringify(end.json.error));
+    n++;
+    assert.equal(gas.sheet('יומן סשנים').rows().length, n, 'one log row per session');
+    return { plan, result: end.json.data };
+  }
+
+  // 1–2: diagnostic. s01 at 16/16 → mastered in advance; s04 at 7/10 is not.
+  let r = await session(1, ok({ s01: { needed: 10, correct: 10 }, s04: { needed: 5, correct: 3 } }), { expect: { sessionType: 'DIAGNOSTIC' } });
+  assert.match(r.plan.passage.text, /^Alin has a busy week/);
+  assert.deepEqual(sheetState().slice(1, 3), ['אבחון', '2/2']);
+  r = await session(2, ok({ s01: { needed: 6, correct: 6 }, s04: { needed: 5, correct: 4 } }), { expect: { sessionType: 'DIAGNOSTIC' } });
+  assert.equal((await state()).structures.s01.premastered, true);
+  assert.equal(structRow('s01')[3], 'נשלט (מהאבחון)');
+  assert.equal(structRow('s04')[3], 'טרם התחיל');
+  assert.deepEqual(sheetState().slice(1, 3), ['s02 there is / has got', '1']);
+
+  // 3: s02 stage 1, the passage is highlighted.
+  r = await session(3, ok(), { expect: { sessionType: 'UNIT_STAGE', stage: 1 } });
+  assert.equal(r.plan.passage.highlighted, true);
+  assert.match(r.plan.passage.text, /\[\[There is\]\]/);
+  assert.equal(r.result.event, 'stage_up');
+
+  // 4: a second session the same day: free practice; its mistake is kept for review.
+  r = await session(3, ok({}, { errors: [{ original: 'There is two cats', corrected: 'There are two cats', structure: 's02', selfCorrected: false }] }),
+    { expect: { stage: 2 } });
+  assert.deepEqual([r.result.completed, r.result.advanced, r.result.event], [true, false, 'free_practice']);
+  assert.equal((await state()).unit.stage, 2);
+  assert.equal(gas.sheet('יומן טעויות').rows().length, 1);
+  assert.equal(gas.sheet('חזרה במרווחים').rows().find((x) => x[0] === 'אלין')[4], 1);
+
+  // 5: interrupted by a technical problem: nothing moves.
+  r = await session(4, ok(), { interrupted: true, expect: { stage: 2 } });
+  assert.deepEqual([r.result.completed, r.result.event], [false, 'not_completed']);
+  assert.equal((await state()).unit.stage, 2);
+  assert.equal(gas.sheet('יומן סשנים').rows()[4][13], 'נקטע');
+
+  // 6: stage 2 again; the review item comes up and is used correctly → box 2.
+  clock.now = () => at(5);
+  const again = (await post(env, '/api/start', { code: alin })).json.data;
+  assert.equal(again.reviewItems.length, 1);
+  assert.equal(again.reviewItems[0].corrected, 'There are two cats');
+  clock.now = () => at(5, 30);
+  const e6 = await post(env, '/api/end', { code: alin, sessionId: again.sessionId, durationSec: 30 * 60, analysis: ok({}, { reviewResults: [{ id: again.reviewItems[0].id, correct: true }] }) });
+  n++;
+  assert.equal(e6.json.data.event, 'stage_up');
+  assert.equal(gas.sheet('חזרה במרווחים').rows().find((x) => x[0] === 'אלין')[4], 2);
+
+  // 7–8: stages 3 and 4.
+  await session(6, ok(), { expect: { stage: 3 } });
+  await session(7, ok(), { expect: { stage: 4 } });
+
+  // 9: the check at 65% → reinforcement loop, back to stage 3.
+  r = await session(8, ok({ s02: { needed: 20, correct: 13 } }), { expect: { stage: 5 } });
+  assert.equal(r.result.event, 'loop');
+  assert.equal(structRow('s02')[4], 65);
+  assert.equal(structRow('s02')[7], 1);
+  assert.deepEqual(sheetState().slice(2, 4), ['3', 1]);
+
+  // 10: after a 10-day break: a warm-up, and the stage stays (below 21 days).
+  r = await session(18, ok(), { expect: { sessionType: 'UNIT_STAGE', stage: 3, warmup: true } });
+  assert.equal(gas.sheet('יומן סשנים').rows().at(-1)[11], 'כן');
+
+  // 11–12: stage 4, then the check at 85% → mastered, next structure s03.
+  await session(19, ok(), { expect: { stage: 4, warmup: false } });
+  r = await session(20, ok({ s02: { needed: 20, correct: 17 } }), { expect: { stage: 5 } });
+  assert.equal(r.result.event, 'mastered');
+  assert.equal(structRow('s02')[3], 'נשלט');
+  assert.equal(structRow('s02')[6], '2027-01-21');
+
+  // 13: too short (2 minutes) → not completed. (After 10 completed sessions the minimum is 9 minutes, 4.4.)
+  r = await session(21, ok(), { min: 2, expect: { sessionType: 'UNIT_STAGE', stage: 1, minMinutes: 9 } });
+  assert.equal(r.result.completed, false);
+
+  // 14–15: s03 stages 1 and 2, with mistakes logged.
+  await session(22, ok(), { expect: { stage: 1 } });
+  await session(23, ok({}, { errors: [{ original: 'a apple', corrected: 'an apple', structure: 's03', selfCorrected: true }] }), { expect: { stage: 2 } });
+
+  assert.equal(n, 15);
+  const s = await state();
+  assert.deepEqual([s.unit.id, s.unit.stage, s.completed, s.lastCompletedDate], ['s03', 3, 12, '2027-01-24']);
+  assert.equal(gas.sheet('יומן סשנים').rows().length, 15);
+  assert.equal(gas.sheet('יומן טעויות').rows().length, 2);
+  assert.equal(gas.sheet('יומן טעויות').rows()[1][5], 'כן');
+  assert.deepEqual(sheetState().slice(1, 6), ['s03 articles and plurals', '3', 0, 12, '2027-01-24']);
+  // Dad's progress is untouched.
+  assert.equal(await getLearner(env.DB, abba), null);
+  assert.equal(gas.sheet('מצב').rows().filter((x) => x[0] === 'אבא').length, 0);
+  assert.ok(net.calls > 0);
+  // The default plan was written to the sheet the first time.
+  assert.equal(gas.sheet('תוכנית').rows().length, 24);
+  clock.now = () => Date.now();
+});
+
+test('the sheet down: the session still ends, rows wait and are sent later by the 5-minute job', async () => {
+  const { gas, env, net, alin } = setup();
+  clock.now = () => at(1);
+  const st = (await post(env, '/api/start', { code: alin })).json.data;
+  net.down = true;
+  const end = await post(env, '/api/end', { code: alin, sessionId: st.sessionId, durationSec: 1800, analysis: ok() });
+  assert.equal(end.json.ok, true);
+  assert.equal(gas.sheet('יומן סשנים').rows().length, 0);
+  net.down = false;
+  clock.now = () => at(1, 10);
+  await worker.scheduled({}, env);
+  assert.equal(gas.sheet('יומן סשנים').rows().length, 1);
+  assert.equal(gas.sheet('מצב').rows()[0][0], 'אלין');
+  clock.now = () => Date.now();
+});
+
+test('a change in the settings tab is used within 10 minutes; the last known settings stay if the sheet is down', async () => {
+  const { gas, env, net, alin } = setup();
+  clock.now = () => at(1);
+  assert.equal((await post(env, '/api/start', { code: alin })).json.data.minMinutes, 8);
+  const st = gas.sheet('הגדרות');
+  const row = st.getDataRange().getValues().findIndex((r) => r[0] === 'baseMinutes');
+  st.getRange(row + 1, 3).setValue(12);
+  clock.now = () => at(1, 31); // a new session (the last one is over half an hour old)
+  assert.equal((await post(env, '/api/start', { code: alin })).json.data.minMinutes, 8, 'kept for 10 minutes');
+  clock.now = () => at(1, 75);
+  await post(env, '/api/start', { code: alin }); // refreshes in the background
+  clock.now = () => at(1, 110);
+  assert.equal((await post(env, '/api/start', { code: alin })).json.data.minMinutes, 12);
+  // The sheet cannot be reached: the last known settings and users still work.
+  net.down = true;
+  clock.now = () => at(2);
+  assert.equal((await post(env, '/api/start', { code: alin })).json.ok, true);
+  // A user made inactive in the sheet is refused (after the refresh).
+  net.down = false;
+  const activeRow = st.getDataRange().getValues().findIndex((r) => r[0] === 'active');
+  st.getRange(activeRow + 1, 3).setValue('לא');
+  clock.now = () => at(3);
+  await post(env, '/api/start', { code: alin });
+  clock.now = () => at(3, 1);
+  assert.equal((await post(env, '/api/start', { code: alin })).json.error.code, 'inactive');
+  clock.now = () => Date.now();
+});
+
+test('two ends of the same session at once count once', async () => {
+  const { env, alin } = setup();
+  clock.now = () => at(1);
+  const st = (await post(env, '/api/start', { code: alin })).json.data;
+  const body = { code: alin, sessionId: st.sessionId, durationSec: 1800, analysis: ok() };
+  const [a, b] = await Promise.all([post(env, '/api/end', body), post(env, '/api/end', body)]);
+  const oks = [a, b].filter((x) => x.json.ok);
+  assert.ok(oks.length >= 1);
+  assert.equal((await getLearner(env.DB, alin)).state.diag.done, 1);
+  clock.now = () => Date.now();
+});
+
+test('without TEST_ANALYSIS, an analysis sent by the page is ignored', async () => {
+  const { env, alin } = setup();
+  env.TEST_ANALYSIS = '';
+  clock.now = () => at(1);
+  const st = (await post(env, '/api/start', { code: alin })).json.data;
+  const r = await post(env, '/api/end', { code: alin, sessionId: st.sessionId, durationSec: 1800, analysis: ok() });
+  assert.deepEqual([r.json.data.analysed, r.json.data.completed], [false, false]);
+  clock.now = () => Date.now();
+});

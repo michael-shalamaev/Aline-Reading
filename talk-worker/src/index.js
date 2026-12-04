@@ -5,6 +5,7 @@
 
 import { handle } from './router.js';
 import { ensureSchema, cleanup } from './store.js';
+import { flushReports } from './reports.js';
 import { SERVER_VERSION, clock } from './util.js';
 
 const MAX_BODY_CHARS = 200000;
@@ -30,7 +31,7 @@ function json(status, obj, headers) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin') || '';
     const headers = cors(env, origin);
     const path = new URL(request.url).pathname;
@@ -48,12 +49,14 @@ export default {
     let req = {};
     try { req = JSON.parse(text || '{}') || {}; } catch { req = {}; }
     const ip = request.headers.get('CF-Connecting-IP') || '';
-    const out = await handle(path, req, env, { ip });
+    const out = await handle(path, req, env, { ip, ctx });
     return json(out.status, out.body, headers);
   },
 
+  /** Every 5 minutes: rows waiting for the sheet, and expired values. */
   async scheduled(event, env) {
     await ensureSchema(env.DB);
+    await flushReports(env);
     await cleanup(env.DB, clock.now());
   }
 };
