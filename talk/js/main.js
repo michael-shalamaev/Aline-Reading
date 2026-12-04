@@ -1,9 +1,10 @@
-// main.js — the talk page, milestone 1: who is talking, which story, and the passage.
+// main.js — the talk page, milestone 1: who is talking, and a passage where they are the hero.
 // The live conversation (milestone 3) and the character (milestone 5) come later.
-// No service worker here (contract §3).
+// The talk app stands alone: nothing here reads or links to the reading app (spec v3, ch. 9).
+// No service worker here.
 
 import { VERSION } from './config.js';
-import { readCode, readStory } from './storage.js';
+import { readCode } from './storage.js';
 import { call, ApiError } from './api.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,24 +34,13 @@ async function boot() {
   $('version').textContent = 'v' + VERSION;
   const code = readCode();
   if (!code) return showError('unauthorized');
-  const { source, story } = readStory();
   show('loading');
   try {
-    const { data, version } = await call('/api/start', { code, story, storySource: source });
+    const { data, version } = await call('/api/start', { code });
     $('version').textContent = `v${VERSION} · שרת ${version}`;
     $('hello').textContent = `שלום ${data.user.name}!`;
-    $('story-line').textContent = source === 'reading'
-      ? `ממשיכים את הסיפור: ${story.title}`
-      : 'לא הגיע סיפור מהקריאה, אז נשתמש בסיפור לדוגמה.';
-    $('story-title').textContent = story.title;
-    // The code on this phone decides who is talking; say so when the reading app named someone else.
-    $('other-child').hidden = !data.otherChild;
-    $('other-child').textContent = data.otherChild
-      ? `שימו לב: הסיפור נקרא בתור ${data.otherChild}, אבל השיחה נרשמת בתור ${data.user.name}.`
-      : '';
     $('passage-title').textContent = data.passage.title;
     $('passage-text').textContent = data.passage.text;
-    $('back').onclick = () => { location.href = '../'; };
     show('session');
   } catch (e) {
     const c = e instanceof ApiError ? e.code : 'unknown';

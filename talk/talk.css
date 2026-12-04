@@ -61,12 +61,6 @@ h1, h2 { margin: 0 0 12px; }
 [lang="en"] { font-family: 'Lexend', system-ui, sans-serif; }
 .passage { font-size: 20px; line-height: 1.7; margin: 0; white-space: pre-line; }
 
-.notice {
-  background: #fdf0d2;
-  border-radius: 12px;
-  padding: 10px 12px;
-}
-
 button {
   font: inherit;
   border: 0;
@@ -76,7 +70,6 @@ button {
   color: #fff;
   cursor: pointer;
 }
-button.secondary { background: var(--brand-soft); color: var(--brand); }
 
 .spinner {
   width: 40px;

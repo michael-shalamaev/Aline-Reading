@@ -84,12 +84,13 @@ return { ensureSchema, resetSchemaFlag, bump, cleanup };
 const __users = (() => {
 // users.js — the ONE place that knows where the users and their details come from.
 // Milestone 1: the secret TALK_CODES, a JSON list such as
-//   [{"code":"...","name":"אלין"},{"code":"...","name":"אבא"}]
-// Milestone 2: the settings tab of the talk sheet (not the reading app's sheet: contract §7).
-// If the source ever changes (spec ch. 15), only this file changes.
+//   [{"code":"...","name":"אלין","nameEn":"Alin"},{"code":"...","name":"אבא","nameEn":"Dad"}]
+// name: shown on the page (Hebrew). nameEn: used in the English passage and by the teacher.
+// Milestone 2: the settings tab of the talk sheet (its own sheet, not the reading app's).
+// When the two sheets are merged in phase 2 (spec v3, ch. 16), only this file changes.
 
 const { fail } = __util;
-/** All users, as [{ code, name, active }]. */
+/** All users, as [{ code, name, nameEn, active }]. */
 function readUsers(env) {
   let list;
   try {
@@ -100,7 +101,12 @@ function readUsers(env) {
   if (!Array.isArray(list)) fail('config_missing', 'TALK_CODES must be a list', 500);
   return list
     .filter((u) => u && u.code && u.name)
-    .map((u) => ({ code: String(u.code).trim(), name: String(u.name).trim(), active: u.active !== false }));
+    .map((u) => ({
+      code: String(u.code).trim(),
+      name: String(u.name).trim(),
+      nameEn: String(u.nameEn || u.name).trim(),
+      active: u.active !== false
+    }));
 }
 
 /** The user this code belongs to, or null. */
@@ -112,7 +118,7 @@ function findUser(env, code) {
 
 /** What the page may see of a user. The code itself never goes back. */
 function publicUser(u) {
-  return { name: u.name };
+  return { name: u.name, nameEn: u.nameEn };
 }
 
 return { readUsers, findUser, publicUser };
@@ -152,60 +158,50 @@ return { authUser };
 
 // ---- sample.js ----
 const __sample = (() => {
-// sample.js — milestone 1 only: a fixed continuation passage, so the whole path
-// (page → server → page) works before Gemini is connected in milestone 2.
+// sample.js — milestone 1 only: a fixed passage, so the whole path (page → server → page)
+// works before Gemini writes real passages in milestone 2. The user is the hero (spec ch. 7):
+// {name} is replaced with the user's English name.
 
 const SAMPLE_PASSAGE = {
-  title: 'The Next Day',
-  text: 'The next morning, Maya opens the window. The sun is warm and the sky is blue. ' +
-    'Her little dog, Pip, is in the garden. He is very happy today. ' +
-    '"Where is my red ball?" Maya asks. Pip runs to the big tree. The ball is under the tree! ' +
-    'Maya laughs. Her brother Tom is at the door. He is tall and he is funny. ' +
-    '"Are you ready for the park?" Tom asks. "Yes, I am ready!" says Maya. ' +
-    'The park is near their house. They are excited.',
+  title: 'A Day at Home',
+  text: '{name} is at home today. It is a sunny morning and the sky is blue. ' +
+    'The kitchen is warm and the breakfast is on the table. ' +
+    '"Where are my shoes?" {name} asks. The shoes are under the bed! ' +
+    'The family is in the living room. They are happy and a little bit noisy. ' +
+    '"Are you ready?" Mom asks. "Yes, I am ready!" says {name}. ' +
+    'The park is near the house, and the friends are there. It is a good day.',
   structure: 'to be (present): am / is / are'
 };
 
-return { SAMPLE_PASSAGE };
+/** The sample passage with the user as the hero. */
+function samplePassage(nameEn) {
+  return { ...SAMPLE_PASSAGE, text: SAMPLE_PASSAGE.text.split('{name}').join(nameEn) };
+}
+
+return { SAMPLE_PASSAGE, samplePassage };
 })();
 
 // ---- router.js ----
 const __router = (() => {
 // router.js — one function per path. Every answer is {ok, v, data} or {ok:false, error}.
-//   POST /api/start  who is talking, the story that was read → the session plan
+//   POST /api/start  who is talking → the session plan
 //   POST /api/end    the transcript and the duration → acknowledged
 // Milestone 1: /api/start returns a fixed passage and no token; /api/end stores nothing.
+// The talk app stands alone (spec v3, ch. 9): nothing comes from the reading app.
 
 const { SERVER_VERSION, AppError, fail, clip, newId, clock } = __util;
 const { ensureSchema } = __store;
 const { authUser } = __auth;
 const { publicUser } = __users;
-const { SAMPLE_PASSAGE } = __sample;
-const MAX_STORY_CHARS = 20000;
+const { samplePassage } = __sample;
 const MAX_TRANSCRIPT_CHARS = 100000;
 
-/** The story the reading app handed over (contract §2), cleaned. Missing → null. */
-function cleanHandoff(h) {
-  if (!h || typeof h !== 'object' || !h.text) return null;
-  return {
-    title: clip(h.title, 200),
-    text: clip(h.text, MAX_STORY_CHARS),
-    child: clip(h.child, 100),
-    ts: Number(h.ts) || 0
-  };
-}
-
 async function start(req, env, user) {
-  const story = cleanHandoff(req.story);
   return {
     sessionId: newId(),
     user: publicUser(user),
-    // The name the reading app sent, when it is not the user this code belongs to.
-    // The code decides; the page shows who was recognised.
-    otherChild: story && story.child && story.child !== user.name ? story.child : '',
-    story: story ? { title: story.title, source: req.storySource === 'sample' ? 'sample' : 'reading' } : null,
     sessionType: 'SKELETON',
-    passage: SAMPLE_PASSAGE,
+    passage: samplePassage(user.nameEn),
     minMinutes: 8,
     maxMinutes: 20,
     token: null
@@ -239,7 +235,7 @@ async function handle(path, req, env, meta = {}) {
   }
 }
 
-return { cleanHandoff, handle };
+return { handle };
 })();
 
 // ---- index.js ----

@@ -5,8 +5,6 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { makeEnv, post, get, worker, clock, ORIGIN } from './harness.mjs';
 
-const story = { title: 'Pip and the Ball', text: 'Maya has a dog.\n\nThe dog is happy.', child: 'אלין', ts: 1764800000000 };
-
 test('a plain visit shows the version, nothing else', async () => {
   const r = await get(makeEnv(), '/');
   assert.equal(r.status, 200);
@@ -14,17 +12,17 @@ test('a plain visit shows the version, nothing else', async () => {
   assert.match(r.json.v, /^\d+\.\d+\.\d+$/);
 });
 
-test('start with a valid code returns the user and a passage, and no token yet', async () => {
-  const r = await post(makeEnv(), '/api/start', { code: 'alin-code-123', story, storySource: 'reading' });
+test('start with a valid code returns the user and a passage where they are the hero, and no token yet', async () => {
+  const r = await post(makeEnv(), '/api/start', { code: 'alin-code-123' });
   assert.equal(r.status, 200);
   assert.equal(r.json.ok, true);
   const d = r.json.data;
   assert.equal(d.user.name, 'אלין');
   assert.equal(d.user.code, undefined, 'the code never goes back to the page');
-  assert.equal(d.story.title, 'Pip and the Ball');
-  assert.equal(d.story.source, 'reading');
-  assert.equal(d.otherChild, '');
   assert.ok(d.passage.text.split(/\s+/).length >= 60);
+  assert.match(d.passage.text, /^Alin is at home/);
+  assert.equal(d.user.nameEn, 'Alin');
+  assert.doesNotMatch(d.passage.text, /\{name\}/);
   assert.equal(d.token, null);
   assert.equal(r.headers.get('Access-Control-Allow-Origin'), ORIGIN);
 });
@@ -32,42 +30,31 @@ test('start with a valid code returns the user and a passage, and no token yet',
 test('no code, a wrong code or an inactive user: no session (and so no token)', async () => {
   const env = makeEnv();
   for (const code of [undefined, '', 'nope', ' alin-code-12']) {
-    const r = await post(env, '/api/start', { code, story });
+    const r = await post(env, '/api/start', { code });
     assert.equal(r.status, 401, String(code));
     assert.equal(r.json.ok, false);
     assert.equal(r.json.error.code, 'unauthorized');
     assert.equal(r.json.data, undefined);
   }
-  const off = await post(env, '/api/start', { code: 'off-code-789', story });
+  const off = await post(env, '/api/start', { code: 'off-code-789' });
   assert.equal(off.status, 403);
   assert.equal(off.json.error.code, 'inactive');
 });
 
 test('each user is recognised by their own code', async () => {
   const env = makeEnv();
-  const a = await post(env, '/api/start', { code: 'alin-code-123', story });
-  const b = await post(env, '/api/start', { code: 'abba-code-456', story: { ...story, child: 'אבא' } });
+  const a = await post(env, '/api/start', { code: 'alin-code-123' });
+  const b = await post(env, '/api/start', { code: 'abba-code-456' });
   assert.equal(a.json.data.user.name, 'אלין');
   assert.equal(b.json.data.user.name, 'אבא');
-  assert.equal(b.json.data.otherChild, '');
-});
-
-test('the code decides when the handed-over name is someone else', async () => {
-  const r = await post(makeEnv(), '/api/start', { code: 'abba-code-456', story });
-  assert.equal(r.json.data.user.name, 'אבא');
-  assert.equal(r.json.data.otherChild, 'אלין');
-});
-
-test('without a story (opened directly), start still works', async () => {
-  const r = await post(makeEnv(), '/api/start', { code: 'alin-code-123' });
-  assert.equal(r.json.ok, true);
-  assert.equal(r.json.data.story, null);
+  // No English name set: the name is used as it is.
+  assert.match(b.json.data.passage.text, /^אבא is at home/);
 });
 
 test('only the page\'s origin may call; others are refused before anything else', async () => {
   const env = makeEnv();
   for (const origin of ['https://evil.example', '', 'https://michael-shalamaev.github.io.evil.example']) {
-    const r = await post(env, '/api/start', { code: 'alin-code-123', story }, { origin });
+    const r = await post(env, '/api/start', { code: 'alin-code-123' }, { origin });
     assert.equal(r.status, 403, origin || '(none)');
     assert.equal(r.json.error.code, 'origin');
     assert.equal(r.headers.get('Access-Control-Allow-Origin'), null);
@@ -127,12 +114,6 @@ test('unknown paths, other methods, broken and oversized bodies get clean errors
 test('server not set up: a clear error, not a crash', async () => {
   assert.equal((await post(makeEnv({ TALK_CODES: '{oops' }), '/api/start', { code: 'x' })).json.error.code, 'config_missing');
   assert.equal((await post(makeEnv({ DB: undefined }), '/api/start', { code: 'x' })).json.error.code, 'config_missing');
-});
-
-test('a long story is cut, not refused', async () => {
-  const r = await post(makeEnv(), '/api/start', { code: 'alin-code-123', story: { ...story, title: 'T'.repeat(500), text: 'word '.repeat(10000) } });
-  assert.equal(r.json.ok, true);
-  assert.equal(r.json.data.story.title.length, 200);
 });
 
 test('the file to paste in Cloudflare matches the sources', () => {

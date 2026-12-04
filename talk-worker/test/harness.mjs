@@ -7,7 +7,7 @@ import { clock } from '../src/util.js';
 
 export const ORIGIN = 'https://michael-shalamaev.github.io';
 export const USERS = [
-  { code: 'alin-code-123', name: 'אלין' },
+  { code: 'alin-code-123', name: 'אלין', nameEn: 'Alin' },
   { code: 'abba-code-456', name: 'אבא' },
   { code: 'off-code-789', name: 'כבוי', active: false }
 ];

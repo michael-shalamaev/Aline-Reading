@@ -1,12 +1,13 @@
 // users.js — the ONE place that knows where the users and their details come from.
 // Milestone 1: the secret TALK_CODES, a JSON list such as
-//   [{"code":"...","name":"אלין"},{"code":"...","name":"אבא"}]
-// Milestone 2: the settings tab of the talk sheet (not the reading app's sheet: contract §7).
-// If the source ever changes (spec ch. 15), only this file changes.
+//   [{"code":"...","name":"אלין","nameEn":"Alin"},{"code":"...","name":"אבא","nameEn":"Dad"}]
+// name: shown on the page (Hebrew). nameEn: used in the English passage and by the teacher.
+// Milestone 2: the settings tab of the talk sheet (its own sheet, not the reading app's).
+// When the two sheets are merged in phase 2 (spec v3, ch. 16), only this file changes.
 
 import { fail } from './util.js';
 
-/** All users, as [{ code, name, active }]. */
+/** All users, as [{ code, name, nameEn, active }]. */
 export function readUsers(env) {
   let list;
   try {
@@ -17,7 +18,12 @@ export function readUsers(env) {
   if (!Array.isArray(list)) fail('config_missing', 'TALK_CODES must be a list', 500);
   return list
     .filter((u) => u && u.code && u.name)
-    .map((u) => ({ code: String(u.code).trim(), name: String(u.name).trim(), active: u.active !== false }));
+    .map((u) => ({
+      code: String(u.code).trim(),
+      name: String(u.name).trim(),
+      nameEn: String(u.nameEn || u.name).trim(),
+      active: u.active !== false
+    }));
 }
 
 /** The user this code belongs to, or null. */
@@ -29,5 +35,5 @@ export function findUser(env, code) {
 
 /** What the page may see of a user. The code itself never goes back. */
 export function publicUser(u) {
-  return { name: u.name };
+  return { name: u.name, nameEn: u.nameEn };
 }

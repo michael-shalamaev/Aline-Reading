@@ -1,39 +1,23 @@
 // router.js — one function per path. Every answer is {ok, v, data} or {ok:false, error}.
-//   POST /api/start  who is talking, the story that was read → the session plan
+//   POST /api/start  who is talking → the session plan
 //   POST /api/end    the transcript and the duration → acknowledged
 // Milestone 1: /api/start returns a fixed passage and no token; /api/end stores nothing.
+// The talk app stands alone (spec v3, ch. 9): nothing comes from the reading app.
 
 import { SERVER_VERSION, AppError, fail, clip, newId, clock } from './util.js';
 import { ensureSchema } from './store.js';
 import { authUser } from './auth.js';
 import { publicUser } from './users.js';
-import { SAMPLE_PASSAGE } from './sample.js';
+import { samplePassage } from './sample.js';
 
-const MAX_STORY_CHARS = 20000;
 const MAX_TRANSCRIPT_CHARS = 100000;
 
-/** The story the reading app handed over (contract §2), cleaned. Missing → null. */
-export function cleanHandoff(h) {
-  if (!h || typeof h !== 'object' || !h.text) return null;
-  return {
-    title: clip(h.title, 200),
-    text: clip(h.text, MAX_STORY_CHARS),
-    child: clip(h.child, 100),
-    ts: Number(h.ts) || 0
-  };
-}
-
 async function start(req, env, user) {
-  const story = cleanHandoff(req.story);
   return {
     sessionId: newId(),
     user: publicUser(user),
-    // The name the reading app sent, when it is not the user this code belongs to.
-    // The code decides; the page shows who was recognised.
-    otherChild: story && story.child && story.child !== user.name ? story.child : '',
-    story: story ? { title: story.title, source: req.storySource === 'sample' ? 'sample' : 'reading' } : null,
     sessionType: 'SKELETON',
-    passage: SAMPLE_PASSAGE,
+    passage: samplePassage(user.nameEn),
     minMinutes: 8,
     maxMinutes: 20,
     token: null

@@ -20,18 +20,8 @@ const shots = new URL('./shots/', import.meta.url);
 mkdirSync(shots, { recursive: true });
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 
-// A stand-in for the reading app's button (spec 9.3): writes the handoff and goes to talk/.
-const BUTTON_PAGE = `<!doctype html><meta charset="utf-8"><script>
-  const p = new URLSearchParams(location.search);
-  sessionStorage.setItem('talk_handoff', JSON.stringify({
-    title: 'The Lost Kite', text: 'Ben has a red kite.\\n\\nThe wind takes it away.', child: p.get('child') || 'אלין', ts: Date.now()
-  }));
-  location.href = 'talk/';
-</script>`;
-
 const http = createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
-  if (url.pathname === '/Aline-Reading/__button.html') { res.writeHead(200, { 'Content-Type': TYPES.html }); return res.end(BUTTON_PAGE); }
   let p = url.pathname.replace(/^\/Aline-Reading\//, '');
   if (p === '' || p.endsWith('/')) p += 'index.html';
   const file = new URL(p, root);
@@ -92,65 +82,40 @@ await scenario('wrong code: refused by the server', async (page) => {
   assert.match(await page.textContent('#error-text'), /הקישור לא תקין/);
 });
 
-await scenario('personal link, no story: code remembered, out of the address, sample story', async (page) => {
+await scenario('personal link: code remembered and out of the address; the user is the hero', async (page) => {
   await page.goto(BASE + 'talk/?k=alin-code-123');
   await visible(page, 'session');
   assert.equal(new URL(page.url()).search, '', 'the code is taken out of the address');
   assert.equal(await page.textContent('#hello'), 'שלום אלין!');
-  assert.match(await page.textContent('#story-line'), /סיפור לדוגמה/);
-  assert.ok((await page.textContent('#passage-text')).length > 200);
+  assert.match(await page.textContent('#passage-text'), /^Alin is at home/);
   assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+ · שרת \d+\.\d+\.\d+$/);
-  await page.screenshot({ path: new URL('1-sample-story.png', shots).pathname });
-  // Opened again without the code (like from the reading app): still known.
+  await page.screenshot({ path: new URL('1-alin.png', shots).pathname });
+  // Opened again without the code: still known.
   await page.goto(BASE + 'talk/');
   await visible(page, 'session');
   assert.equal(await page.textContent('#hello'), 'שלום אלין!');
   const keys = await storageKeys(page);
-  assert.deepEqual(keys.local, ['talk_code']);
+  assert.deepEqual(keys, { local: ['talk_code'], session: [] });
 });
 
-await scenario('from the reading app\'s button: the story that was read is continued', async (page) => {
-  await page.goto(BASE + 'talk/?k=alin-code-123');
-  await visible(page, 'session');
-  await page.goto(BASE + '__button.html');
-  await page.waitForURL(BASE + 'talk/');
-  await visible(page, 'session');
-  assert.equal(await page.textContent('#story-line'), 'ממשיכים את הסיפור: The Lost Kite');
-  assert.equal(await page.isHidden('#other-child'), true);
-  await page.screenshot({ path: new URL('2-from-button.png', shots).pathname });
-  // A reload keeps the same story.
-  await page.reload();
-  await visible(page, 'session');
-  assert.equal(await page.textContent('#story-line'), 'ממשיכים את הסיפור: The Lost Kite');
-  const keys = await storageKeys(page);
-  assert.ok(keys.local.every((k) => k.startsWith('talk_')) && keys.session.every((k) => k.startsWith('talk_')), JSON.stringify(keys));
-});
-
-await scenario('the code decides: a story read as someone else is shown with a note', async (page) => {
+await scenario('another user on another phone gets their own name and passage', async (page) => {
   await page.goto(BASE + 'talk/?k=abba-code-456');
   await visible(page, 'session');
-  await page.goto(BASE + '__button.html?child=' + encodeURIComponent('אלין'));
-  await page.waitForURL(BASE + 'talk/');
-  await visible(page, 'session');
   assert.equal(await page.textContent('#hello'), 'שלום אבא!');
-  assert.equal(await page.isVisible('#other-child'), true);
-  assert.match(await page.textContent('#other-child'), /נקרא בתור אלין.*בתור אבא/);
-  await page.screenshot({ path: new URL('3-other-user.png', shots).pathname });
+  assert.match(await page.textContent('#passage-text'), /^אבא is at home/);
+  await page.screenshot({ path: new URL('2-abba.png', shots).pathname });
 });
 
-await scenario('the page registers no service worker (contract §3)', async (page) => {
+await scenario('an inactive user is told the talk is off', async (page) => {
+  await page.goto(BASE + 'talk/?k=off-code-789');
+  await visible(page, 'error');
+  assert.match(await page.textContent('#error-text'), /כבויה/);
+});
+
+await scenario('the page registers no service worker', async (page) => {
   await page.goto(BASE + 'talk/?k=alin-code-123');
   await visible(page, 'session');
   assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), 0);
-});
-
-await scenario('"back to reading" goes to the reading app\'s address', async (page) => {
-  await page.goto(BASE + 'talk/?k=alin-code-123');
-  await visible(page, 'session');
-  // Stop the reading app itself from loading: only the address matters here.
-  await page.route(BASE, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'reading app' }));
-  await page.click('#back');
-  await page.waitForURL(BASE);
 });
 
 await browser.close();
