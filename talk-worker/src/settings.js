@@ -28,7 +28,8 @@ export function normalizeUser(u) {
     gender: g === 'זכר' || g === 'm' || g === 'M' ? 'm' : 'f',
     description: String(u.description || '').trim(),
     level: String(u.level || '').trim(),
-    about: String(u.about || '').trim()
+    about: String(u.about || '').trim(),
+    keepTranscript: YES.has(typeof u.keepTranscript === 'string' ? u.keepTranscript.trim() : u.keepTranscript)
   };
 }
 

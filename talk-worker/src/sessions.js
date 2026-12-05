@@ -6,7 +6,7 @@
 // nothing — except in the simulation, which hands in a made-up analysis (TEST_ANALYSIS=1).
 
 import { fail, clip, newId, clock, todayStr } from './util.js';
-import { getLearner, putLearner, addSession, getSession, openSessionToday, claimSession, finishSession, releaseSession } from './store.js';
+import { getLearner, putLearner, addSession, getSession, openSessionToday, claimSession, finishSession, releaseSession, saveTranscript, getTranscript } from './store.js';
 import { planSession, applyResult, newState, readCfg, describe } from './planner.js';
 import { writePassage } from './writer.js';
 import { buildInstructions, liveSetup, VOICES } from './prompt.js';
@@ -146,7 +146,8 @@ export async function endSession(env, user, req, ctx) {
       next: describe(result.state, plan, cfg)
     };
     await finishSession(env.DB, id, out, (analysis && analysis.errors) || [], user.code, s.date);
-    const items = [snapshotItem(user.name, result.state, plan, cfg), sessionItem(user.name, s.date, sp, outcome, result, analysis), errorsItem(user.name, s.date, analysis)].filter(Boolean);
+    const link = await keepTranscript(env, user, id, req.transcript);
+    const items = [snapshotItem(user.name, result.state, plan, cfg), sessionItem(user.name, s.date, sp, outcome, result, analysis, link), errorsItem(user.name, s.date, analysis)].filter(Boolean);
     await env.DB.batch(items.map((it) => reportStmt(env, it)));
     return out;
   } catch (e) {
@@ -175,4 +176,29 @@ export async function savePrefs(env, user, req) {
   for (const [key, value] of Object.entries(out)) await report(env, { kind: 'setSetting', user: user.name, key, value });
   await forgetConfig(env);
   return { saved: out };
+}
+
+const TRANSCRIPT_MAX = 100000;
+const DEFAULT_PAGE = 'https://michael-shalamaev.github.io/Aline-Reading/talk/';
+
+/**
+ * Keeps the transcript for a while, only if the user's "keepTranscript" is on (default off),
+ * for the parent to check the teacher (decided 5 Dec 2026). Returns the link for the sheet, or ''.
+ */
+async function keepTranscript(env, user, sessionId, transcript) {
+  const text = clip(transcript, TRANSCRIPT_MAX).trim();
+  if (!user.keepTranscript || !text) return '';
+  const n = Number(user.transcriptDays);
+  const days = Number.isFinite(n) && n > 0 ? Math.min(n, 90) : 30;
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  await saveTranscript(env.DB, { session: sessionId, user: user.code, key, text, until: clock.now() + days * 86400000 });
+  return `${env.TALK_PAGE_URL || DEFAULT_PAGE}transcript.html?s=${sessionId}&t=${key}`;
+}
+
+/** The transcript page: no code needed, the link's key is the permission. */
+export async function readTranscript(env, req) {
+  const t = await getTranscript(env.DB, clip(req.s, 20), clip(req.t, 64));
+  if (!t) fail('not_found', 'No such transcript (or it was deleted)', 404);
+  const s = await getSession(env.DB, t.session);
+  return { text: t.text, created: t.created, until: t.until, date: s ? s.date : '', sessionType: s ? s.plan.type : '' };
 }

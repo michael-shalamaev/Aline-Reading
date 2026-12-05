@@ -136,6 +136,20 @@ await scenario('stage 1: the structure is highlighted in the passage', async (pa
   await page.screenshot({ path: new URL('3-stage1-highlight.png', shots).pathname });
 });
 
+await scenario('the transcript page shows a kept transcript by its link, and nothing without the key', async (page) => {
+  const { saveTranscript, ensureSchema } = await import('../src/store.js');
+  await ensureSchema(env.DB);
+  await saveTranscript(env.DB, { session: 'sess1', user: 'x', key: 'k'.repeat(32), text: 'T: Hi! What did you do today?\nS: I played football.', until: Date.now() + 86400000 });
+  await page.goto(BASE + 'talk/transcript.html?s=sess1&t=' + 'k'.repeat(32));
+  await visible(page, 'show');
+  assert.deepEqual(await page.locator('#lines li').allTextContents(), ['Hi! What did you do today?', 'I played football.']);
+  assert.deepEqual(await page.locator('#lines li').evaluateAll((els) => els.map((e) => e.className)), ['T', 'S']);
+  await page.screenshot({ path: new URL('8-transcript.png', shots).pathname });
+  await page.goto(BASE + 'talk/transcript.html?s=sess1&t=wrong');
+  await visible(page, 'error');
+  assert.match(await page.textContent('#error-text'), /לא נמצא/);
+});
+
 await scenario('the page registers no service worker', async (page) => {
   await page.goto(BASE + 'talk/?k=alin-code-123');
   await visible(page, 'session');

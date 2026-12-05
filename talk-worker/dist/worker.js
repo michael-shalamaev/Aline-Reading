@@ -5,7 +5,7 @@ const __util = (() => {
 // util.js — shared helpers for the talk server (aline-talk).
 // This server is separate from the reading app's server: nothing here is shared with worker/.
 
-const SERVER_VERSION = '0.3.0';
+const SERVER_VERSION = '0.3.1';
 const TIME_ZONE = 'Asia/Jerusalem';
 
 /** The clock, replaceable in tests. */
@@ -53,6 +53,7 @@ const __store = (() => {
 //   sessions  one row per session: its plan, and its result once ended
 //   errors    the mistakes found in sessions (sentence, correction, structure)
 //   reports   rows waiting to be mirrored to the talk sheet, with retries
+//   transcripts  a session's transcript, only for users with keepTranscript, deleted after N days
 
 const { clock } = __util;
 let schemaReady = false;
@@ -63,7 +64,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user TEXT NOT NULL, date TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, status TEXT NOT NULL, plan TEXT NOT NULL, result TEXT)',
   'CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user, date)',
   'CREATE TABLE IF NOT EXISTS errors (id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, session TEXT NOT NULL, date TEXT NOT NULL, original TEXT, corrected TEXT, structure TEXT, self_corrected INTEGER)',
-  'CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0, last_error TEXT)'
+  'CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0, last_error TEXT)',
+  'CREATE TABLE IF NOT EXISTS transcripts (session TEXT PRIMARY KEY, user TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, until INTEGER NOT NULL)'
 ];
 
 async function ensureSchema(db) {
@@ -97,9 +99,25 @@ async function kvPut(db, key, value, ttlSec) {
     .bind(key, JSON.stringify(value), clock.now() + ttlSec * 1000).run();
 }
 
-/** Removes values that have expired. */
+/** Removes values that have expired, and transcripts past their days. */
 async function cleanup(db, now) {
-  await db.prepare('DELETE FROM kv WHERE until < ?').bind(now).run();
+  await db.batch([
+    db.prepare('DELETE FROM kv WHERE until < ?').bind(now),
+    db.prepare('DELETE FROM transcripts WHERE until < ?').bind(now)
+  ]);
+}
+
+/* ---------- transcripts (spec 13: only when the user's keepTranscript is on) ---------- */
+
+async function saveTranscript(db, t) {
+  await db.prepare('INSERT OR REPLACE INTO transcripts (session, user, key, text, created, until) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(t.session, t.user, t.key, t.text, clock.now(), t.until).run();
+}
+
+/** The transcript, if the key is right and it has not expired. */
+async function getTranscript(db, session, key) {
+  const row = await db.prepare('SELECT * FROM transcripts WHERE session = ? AND until >= ?').bind(session, clock.now()).first();
+  return row && row.key === key ? row : null;
 }
 
 /* ---------- learner ---------- */
@@ -166,7 +184,7 @@ async function releaseSession(db, id) {
   await db.prepare("UPDATE sessions SET status = 'started' WHERE id = ? AND status = 'ending'").bind(id).run();
 }
 
-return { ensureSchema, resetSchemaFlag, bump, kvGet, kvPut, cleanup, getLearner, putLearner, addSession, getSession, openSessionToday, claimSession, finishSession, releaseSession };
+return { ensureSchema, resetSchemaFlag, bump, kvGet, kvPut, cleanup, saveTranscript, getTranscript, getLearner, putLearner, addSession, getSession, openSessionToday, claimSession, finishSession, releaseSession };
 })();
 
 // ---- bridge.js ----
@@ -388,7 +406,8 @@ function normalizeUser(u) {
     gender: g === 'זכר' || g === 'm' || g === 'M' ? 'm' : 'f',
     description: String(u.description || '').trim(),
     level: String(u.level || '').trim(),
-    about: String(u.about || '').trim()
+    about: String(u.about || '').trim(),
+    keepTranscript: YES.has(typeof u.keepTranscript === 'string' ? u.keepTranscript.trim() : u.keepTranscript)
   };
 }
 
@@ -511,6 +530,11 @@ async function check(env, key) {
   if (n > limit(env)) fail('rate_limited', 'Too many requests', 429);
 }
 
+/** For requests without a user code: the per-address limit only. */
+async function limitAddress(env, ip) {
+  await check(env, 'ip_' + (ip || 'unknown'));
+}
+
 async function authUser(env, code, ip, ctx) {
   await check(env, 'ip_' + (ip || 'unknown'));
   const user = await findUser(env, code, ctx);
@@ -520,7 +544,7 @@ async function authUser(env, code, ip, ctx) {
   return user;
 }
 
-return { authUser };
+return { limitAddress, authUser };
 })();
 
 // ---- planner.js ----
@@ -1186,19 +1210,39 @@ LANGUAGE
 - Unknown word: 1) simpler synonym, 2) short example from {name}'s
   everyday life, 3) description ("It's something you..."). Then ask {her_obj} to use it.
   Still not clear after 2 tries: call show_picture(word, emoji) and move on.
-- Max 10 words per sentence. One question at a time. Speak slowly.
+- Short, simple sentences (about 10 words). One question at a time. Speak slowly.
 - {name} should talk more than you.
 
-TOPIC
+CONVERSATION - THE MOST IMPORTANT PART
+- Be a real conversation partner, not an interviewer. Really listen.
+- React to what {name} said FIRST: a short, genuine reaction to the content
+  (surprise, curiosity, humour, sympathy) - not to {her_pos} English.
+- Follow the thread: when {she} tells you something, ask about THAT -
+  what happened, who was there, why, how it felt, what happened next.
+  Stay on a topic {she} cares about for several turns (often 4-6).
+- Change the topic only when the thread runs out or {her_pos} answers get short.
+- Use {her_pos} own words and come back to things {she} said earlier today.
+- Sometimes share one short, simple thing about yourself, so it feels like
+  two people talking ("I love dogs too! Mine is very lazy.").
+- Never go through a list of questions. Never jump to a new topic just to
+  practise grammar: bring the structure in through follow-up questions on
+  the same topic ("And what did he do then?").
 - {name} is the hero: talk about {her_pos} own life, family, school and hobbies,
   using what you know about {her_obj} above. Do not invent facts about {her_obj}; ask.
+- It must never feel like a test.
+
+PRAISE
+- No automatic praise. Do not say "Great!", "Excellent!", "Good job!",
+  "Well done!" after answers.
+- Praise rarely - a few times in a whole session - and only when it is
+  specific and real ("You said 'went' - perfect!").
+- Praise specifically when {she} fixes something {her_obj}self.
 
 FEEDBACK BY STRUCTURE STATUS
 - Current structure ({structure}): follow the STAGE block below.
 - Mastered structures ({mastered_list}): recast - repeat {her_pos} sentence
   correctly and continue.
 - Structures not yet taught: ignore errors.
-- Praise specifically when {she} fixes something {her_obj}self.
 
 SILENCE
 - No answer for about 8 seconds: ask again, simpler.
@@ -1239,16 +1283,19 @@ Task: {task} (role play, interview, or a story {she} invents).
 On a {structure} error: prompt self-correction, max 3 times this session.
 Goal: {she} completes the task.`,
   5: `STAGE 5 - CHECK
-Free conversation designed to create at least 10 chances to use
-{structure}. No highlighting, no hints, NO corrections during the talk.
+A real conversation that follows the thread of what {she} says, steered so it
+creates at least 10 chances to use {structure}. No highlighting, no hints,
+NO corrections during the talk.
 At the end: 1-2 sentences of specific praise and one thing to practice.
 Goal: at least 8 contexts where {structure} was needed.`
 };
 
 const OTHER = {
   DIAGNOSTIC: `DIAGNOSTIC
-Friendly free chat about {her_pos} day, family and hobbies. Do not teach
-or correct. Ask varied questions (past, present, future, comparisons, can/must).
+A friendly, real conversation. Start from something {she} likes (from ABOUT,
+or ask), and follow the thread. Do not teach or correct.
+Inside the same topic, ask follow-ups that naturally need different forms:
+what happened, what will happen next, which is better, what can/must one do.
 Goal: a real conversation where {she} talks a lot.`,
   REVIEW: `REVIEW
 Free conversation that creates many chances to use each of: {review_list}.
@@ -1367,7 +1414,7 @@ function snapshotItem(userName, state, plan, cfg) {
   };
 }
 
-function sessionItem(userName, date, sp, outcome, result, analysis) {
+function sessionItem(userName, date, sp, outcome, result, analysis, transcriptLink = '') {
   const id = sp.structure || (sp.reviewIds || []).join(' ');
   const a = analysis && sp.structure && analysis.structures ? analysis.structures[sp.structure] : null;
   const acc = a && a.needed ? Math.round((a.correct / a.needed) * 100) : '';
@@ -1377,7 +1424,7 @@ function sessionItem(userName, date, sp, outcome, result, analysis) {
       Math.round((outcome.durationSec || 0) / 6) / 10, result.completed ? 'כן' : 'לא', result.advanced ? 'כן' : 'לא',
       acc, ((analysis && analysis.errors) || []).length, sp.warmup ? 'כן' : '', result.event,
       [outcome.interrupted ? 'נקטע' : '', outcome.reason || ''].filter(Boolean).join(' · '),
-      Math.round((outcome.silenceSec || 0) / 6) / 10, outcome.turns || 0, sp.passage ? sp.passage.source : '']
+      Math.round((outcome.silenceSec || 0) / 6) / 10, outcome.turns || 0, sp.passage ? sp.passage.source : '', transcriptLink]
   };
 }
 
@@ -1400,7 +1447,7 @@ const __sessions = (() => {
 // nothing — except in the simulation, which hands in a made-up analysis (TEST_ANALYSIS=1).
 
 const { fail, clip, newId, clock, todayStr } = __util;
-const { getLearner, putLearner, addSession, getSession, openSessionToday, claimSession, finishSession, releaseSession } = __store;
+const { getLearner, putLearner, addSession, getSession, openSessionToday, claimSession, finishSession, releaseSession, saveTranscript, getTranscript } = __store;
 const { planSession, applyResult, newState, readCfg, describe } = __planner;
 const { writePassage } = __writer;
 const { buildInstructions, liveSetup, VOICES } = __prompt;
@@ -1539,7 +1586,8 @@ async function endSession(env, user, req, ctx) {
       next: describe(result.state, plan, cfg)
     };
     await finishSession(env.DB, id, out, (analysis && analysis.errors) || [], user.code, s.date);
-    const items = [snapshotItem(user.name, result.state, plan, cfg), sessionItem(user.name, s.date, sp, outcome, result, analysis), errorsItem(user.name, s.date, analysis)].filter(Boolean);
+    const link = await keepTranscript(env, user, id, req.transcript);
+    const items = [snapshotItem(user.name, result.state, plan, cfg), sessionItem(user.name, s.date, sp, outcome, result, analysis, link), errorsItem(user.name, s.date, analysis)].filter(Boolean);
     await env.DB.batch(items.map((it) => reportStmt(env, it)));
     return out;
   } catch (e) {
@@ -1570,7 +1618,32 @@ async function savePrefs(env, user, req) {
   return { saved: out };
 }
 
-return { silenceCfg, liveFor, startSession, tokenFor, voiceSample, endSession, savePrefs };
+const TRANSCRIPT_MAX = 100000;
+const DEFAULT_PAGE = 'https://michael-shalamaev.github.io/Aline-Reading/talk/';
+
+/**
+ * Keeps the transcript for a while, only if the user's "keepTranscript" is on (default off),
+ * for the parent to check the teacher (decided 5 Dec 2026). Returns the link for the sheet, or ''.
+ */
+async function keepTranscript(env, user, sessionId, transcript) {
+  const text = clip(transcript, TRANSCRIPT_MAX).trim();
+  if (!user.keepTranscript || !text) return '';
+  const n = Number(user.transcriptDays);
+  const days = Number.isFinite(n) && n > 0 ? Math.min(n, 90) : 30;
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  await saveTranscript(env.DB, { session: sessionId, user: user.code, key, text, until: clock.now() + days * 86400000 });
+  return `${env.TALK_PAGE_URL || DEFAULT_PAGE}transcript.html?s=${sessionId}&t=${key}`;
+}
+
+/** The transcript page: no code needed, the link's key is the permission. */
+async function readTranscript(env, req) {
+  const t = await getTranscript(env.DB, clip(req.s, 20), clip(req.t, 64));
+  if (!t) fail('not_found', 'No such transcript (or it was deleted)', 404);
+  const s = await getSession(env.DB, t.session);
+  return { text: t.text, created: t.created, until: t.until, date: s ? s.date : '', sessionType: s ? s.plan.type : '' };
+}
+
+return { silenceCfg, liveFor, startSession, tokenFor, voiceSample, endSession, savePrefs, readTranscript };
 })();
 
 // ---- router.js ----
@@ -1581,13 +1654,14 @@ const __router = (() => {
 //   POST /api/token  a new live token for a started session (after a pause)
 //   POST /api/voice  a short voice sample, to choose the teacher's voice
 //   POST /api/prefs  the voices page: read ({get:true}) or save the teacher's voice and name
+//   POST /api/transcript  a kept transcript, by the session and the key in its link (no code)
 // The talk app stands alone (spec v3, ch. 9): nothing comes from the reading app.
 
 const { SERVER_VERSION, AppError, fail, clock } = __util;
 const { ensureSchema } = __store;
-const { authUser } = __auth;
+const { authUser, limitAddress } = __auth;
 const { publicUser } = __users;
-const { startSession, endSession, tokenFor, voiceSample, savePrefs } = __sessions;
+const { startSession, endSession, tokenFor, voiceSample, savePrefs, readTranscript } = __sessions;
 const { VOICES, DEFAULT_VOICE, DEFAULT_TEACHER } = __prompt;
 const { flushReports } = __reports;
 async function start(req, env, user, ctx) {
@@ -1621,16 +1695,22 @@ async function prefs(req, env, user, ctx) {
   return out;
 }
 
-const ROUTES = { '/api/start': start, '/api/end': end, '/api/token': token, '/api/voice': voice, '/api/prefs': prefs };
+const ROUTES = { '/api/transcript': null, '/api/start': start, '/api/end': end, '/api/token': token, '/api/voice': voice, '/api/prefs': prefs };
 
 /** path: the URL path; req: the parsed body; meta: { ip, ctx }. */
 async function handle(path, req, env, meta = {}) {
   const t0 = clock.now();
   try {
     const route = ROUTES[path];
-    if (!route) fail('not_found', 'No such path: ' + path, 404);
+    if (!(path in ROUTES)) fail('not_found', 'No such path: ' + path, 404);
     if (!env.DB) fail('config_missing', 'The database (DB) is not connected', 500);
     await ensureSchema(env.DB);
+    if (path === '/api/transcript') {
+      // No user code: the random key in the link (from the sheet) is the permission.
+      await limitAddress(env, meta.ip);
+      const data = await readTranscript(env, req);
+      return { status: 200, body: { ok: true, v: SERVER_VERSION, t: clock.now(), data } };
+    }
     const user = await authUser(env, req.code, meta.ip, meta.ctx);
     const data = await route(req, env, user, meta.ctx);
     return { status: 200, body: { ok: true, v: SERVER_VERSION, t: clock.now(), ms: clock.now() - t0, data } };

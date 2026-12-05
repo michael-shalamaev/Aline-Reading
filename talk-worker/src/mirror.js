@@ -26,7 +26,7 @@ export function snapshotItem(userName, state, plan, cfg) {
   };
 }
 
-export function sessionItem(userName, date, sp, outcome, result, analysis) {
+export function sessionItem(userName, date, sp, outcome, result, analysis, transcriptLink = '') {
   const id = sp.structure || (sp.reviewIds || []).join(' ');
   const a = analysis && sp.structure && analysis.structures ? analysis.structures[sp.structure] : null;
   const acc = a && a.needed ? Math.round((a.correct / a.needed) * 100) : '';
@@ -36,7 +36,7 @@ export function sessionItem(userName, date, sp, outcome, result, analysis) {
       Math.round((outcome.durationSec || 0) / 6) / 10, result.completed ? 'כן' : 'לא', result.advanced ? 'כן' : 'לא',
       acc, ((analysis && analysis.errors) || []).length, sp.warmup ? 'כן' : '', result.event,
       [outcome.interrupted ? 'נקטע' : '', outcome.reason || ''].filter(Boolean).join(' · '),
-      Math.round((outcome.silenceSec || 0) / 6) / 10, outcome.turns || 0, sp.passage ? sp.passage.source : '']
+      Math.round((outcome.silenceSec || 0) / 6) / 10, outcome.turns || 0, sp.passage ? sp.passage.source : '', transcriptLink]
   };
 }
 

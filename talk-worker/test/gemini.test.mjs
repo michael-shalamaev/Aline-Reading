@@ -183,6 +183,13 @@ test('instructions: base + stage block + today, with the learner\'s details and 
   assert.match(t, /Current structure \(to be \(present\) \(am \/ is \/ are\)\)/);
   assert.match(t, /Mastered structures \(present simple \(he plays\)\)/);
   assert.match(t, /SILENCE\n- No answer for about 8 seconds/);
+  // Listening, not interviewing (Michael's first real test, 5 Dec 2026).
+  assert.match(t, /CONVERSATION - THE MOST IMPORTANT PART/);
+  assert.match(t, /React to what Alin said FIRST/);
+  assert.match(t, /Follow the thread/);
+  assert.match(t, /Never go through a list of questions/);
+  assert.match(t, /No automatic praise/);
+  assert.doesNotMatch(t, /Ask varied questions/);
   assert.match(t, /\[MIN_TIME_REACHED\]/);
   assert.match(t, /Alin \[\[is\]\] at home/);
   assert.doesNotMatch(t, /\{[a-z_]+\}/, 'no placeholder left');

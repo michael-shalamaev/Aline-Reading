@@ -4,13 +4,14 @@
 //   POST /api/token  a new live token for a started session (after a pause)
 //   POST /api/voice  a short voice sample, to choose the teacher's voice
 //   POST /api/prefs  the voices page: read ({get:true}) or save the teacher's voice and name
+//   POST /api/transcript  a kept transcript, by the session and the key in its link (no code)
 // The talk app stands alone (spec v3, ch. 9): nothing comes from the reading app.
 
 import { SERVER_VERSION, AppError, fail, clock } from './util.js';
 import { ensureSchema } from './store.js';
-import { authUser } from './auth.js';
+import { authUser, limitAddress } from './auth.js';
 import { publicUser } from './users.js';
-import { startSession, endSession, tokenFor, voiceSample, savePrefs } from './sessions.js';
+import { startSession, endSession, tokenFor, voiceSample, savePrefs, readTranscript } from './sessions.js';
 import { VOICES, DEFAULT_VOICE, DEFAULT_TEACHER } from './prompt.js';
 import { flushReports } from './reports.js';
 
@@ -45,16 +46,22 @@ async function prefs(req, env, user, ctx) {
   return out;
 }
 
-const ROUTES = { '/api/start': start, '/api/end': end, '/api/token': token, '/api/voice': voice, '/api/prefs': prefs };
+const ROUTES = { '/api/transcript': null, '/api/start': start, '/api/end': end, '/api/token': token, '/api/voice': voice, '/api/prefs': prefs };
 
 /** path: the URL path; req: the parsed body; meta: { ip, ctx }. */
 export async function handle(path, req, env, meta = {}) {
   const t0 = clock.now();
   try {
     const route = ROUTES[path];
-    if (!route) fail('not_found', 'No such path: ' + path, 404);
+    if (!(path in ROUTES)) fail('not_found', 'No such path: ' + path, 404);
     if (!env.DB) fail('config_missing', 'The database (DB) is not connected', 500);
     await ensureSchema(env.DB);
+    if (path === '/api/transcript') {
+      // No user code: the random key in the link (from the sheet) is the permission.
+      await limitAddress(env, meta.ip);
+      const data = await readTranscript(env, req);
+      return { status: 200, body: { ok: true, v: SERVER_VERSION, t: clock.now(), data } };
+    }
     const user = await authUser(env, req.code, meta.ip, meta.ctx);
     const data = await route(req, env, user, meta.ctx);
     return { status: 200, body: { ok: true, v: SERVER_VERSION, t: clock.now(), ms: clock.now() - t0, data } };
