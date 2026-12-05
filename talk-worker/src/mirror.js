@@ -34,7 +34,9 @@ export function sessionItem(userName, date, sp, outcome, result, analysis) {
     kind: 'session',
     row: [date, userName, sp.sessionId, TYPE_HE[sp.type] || sp.type, id, sp.stage ?? '',
       Math.round((outcome.durationSec || 0) / 6) / 10, result.completed ? 'כן' : 'לא', result.advanced ? 'כן' : 'לא',
-      acc, ((analysis && analysis.errors) || []).length, sp.warmup ? 'כן' : '', result.event, outcome.interrupted ? 'נקטע' : '']
+      acc, ((analysis && analysis.errors) || []).length, sp.warmup ? 'כן' : '', result.event,
+      [outcome.interrupted ? 'נקטע' : '', outcome.reason || ''].filter(Boolean).join(' · '),
+      Math.round((outcome.silenceSec || 0) / 6) / 10, outcome.turns || 0, sp.passage ? sp.passage.source : '']
   };
 }
 

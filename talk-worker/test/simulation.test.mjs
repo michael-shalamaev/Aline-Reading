@@ -232,3 +232,38 @@ test('starting a session sends waiting rows right away (in the background)', asy
   assert.equal(gas.sheet('תוכנית').rows().length, 24);
   clock.now = () => Date.now();
 });
+
+test('the voices page saves the voice and the teacher\'s name into the user\'s column; the next token uses them', async () => {
+  const { gas, env, alin } = setup();
+  env.GEMINI_API_KEY = 'k';
+  const real = globalThis.fetch;
+  const sheetFetch = real;
+  const tokens = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/models?')) return new Response(JSON.stringify({ models: [{ name: 'models/gemini-x-live', supportedGenerationMethods: ['bidiGenerateContent'] }] }));
+    if (u.includes(':generateContent')) return new Response('no', { status: 503 });
+    if (u.endsWith('/auth_tokens')) { tokens.push(JSON.parse(init.body)); return new Response(JSON.stringify({ name: 'auth_tokens/x' })); }
+    return sheetFetch(url, init);
+  };
+  try {
+    clock.now = () => at(1);
+    const g = (await post(env, '/api/prefs', { code: alin, get: true })).json.data;
+    assert.deepEqual([g.voice, g.teacherName], ['Sulafat', 'Miss Bella']);
+    assert.equal((await post(env, '/api/prefs', { code: alin, voice: 'Nope' })).json.error.code, 'bad_voice');
+    assert.equal((await post(env, '/api/prefs', { code: alin, teacherName: 'מורה' })).json.error.code, 'bad_name');
+    assert.equal((await post(env, '/api/prefs', { code: alin, voice: 'Leda', teacherName: '  Miss   Luna ' })).json.ok, true);
+    const s = gas.sheet('הגדרות').getDataRange().getValues();
+    assert.deepEqual(s.find((r) => r[0] === 'voice').slice(2), ['Leda', 'Sulafat'], 'only her column');
+    assert.deepEqual(s.find((r) => r[0] === 'teacherName').slice(2), ['Miss Luna', 'Miss Bella']);
+    // The settings are read again, and the next session's token has the new voice and name.
+    const st = (await post(env, '/api/start', { code: alin })).json.data;
+    assert.ok(st.live.token);
+    const setup = tokens.at(-1).bidiGenerateContentSetup;
+    assert.equal(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Leda');
+    assert.match(setup.systemInstruction.parts[0].text, /^You are Miss Luna/);
+  } finally {
+    globalThis.fetch = real;
+    clock.now = () => Date.now();
+  }
+});

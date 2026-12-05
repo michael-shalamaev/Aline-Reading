@@ -1,7 +1,7 @@
 // util.js — shared helpers for the talk server (aline-talk).
 // This server is separate from the reading app's server: nothing here is shared with worker/.
 
-export const SERVER_VERSION = '0.2.0';
+export const SERVER_VERSION = '0.3.0';
 export const TIME_ZONE = 'Asia/Jerusalem';
 
 /** The clock, replaceable in tests. */

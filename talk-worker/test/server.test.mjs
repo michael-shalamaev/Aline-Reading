@@ -12,7 +12,7 @@ test('a plain visit shows the version, nothing else', async () => {
   assert.match(r.json.v, /^\d+\.\d+\.\d+$/);
 });
 
-test('start with a valid code returns the user and a passage where they are the hero, and no token yet', async () => {
+test('start with a valid code returns the user and a passage where they are the hero; without a Gemini key, no live token', async () => {
   const r = await post(makeEnv(), '/api/start', { code: 'alin-code-123' });
   assert.equal(r.status, 200);
   assert.equal(r.json.ok, true);
@@ -25,7 +25,9 @@ test('start with a valid code returns the user and a passage where they are the 
   assert.match(d.passage.text, /\bher room\b/);
   assert.equal(d.user.nameEn, 'Alin');
   assert.doesNotMatch(d.passage.text, /\{name\}/);
-  assert.equal(d.token, null);
+  assert.equal(d.live.token, undefined);
+  assert.equal(d.live.error, 'config_missing');
+  assert.deepEqual(d.silence, { stopSec: 20, pauseSec: 60, closeMin: 5 });
   assert.equal(r.headers.get('Access-Control-Allow-Origin'), ORIGIN);
 });
 

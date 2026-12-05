@@ -61,6 +61,10 @@ async function fetchConfig(env, timeoutMs) {
 export async function readConfig(env, ctx) {
   const kept = await kvGet(env.DB, KEY);
   if (kept && kept.fresh > clock.now()) return kept;
+  if (kept && kept.fresh === 0) {
+    // Just changed from here (the voices page): read the sheet now, so the change is used at once.
+    try { return await fetchConfig(env, FIRST_TIMEOUT_MS); } catch { /* the kept settings below */ }
+  }
   if (kept) {
     // Old but usable: answer with it now, refresh for the next request.
     await kvPut(env.DB, KEY, { ...kept, fresh: clock.now() + 60000 }, KEEP_SEC); // one refresh at a time
@@ -74,4 +78,10 @@ export async function readConfig(env, ctx) {
     if (e.code === 'bridge_unauthorized' || e.code === 'config_missing') fail('config_missing', 'The bridge to the talk sheet is not set up: ' + e.message, 500);
     fail('settings_unavailable', 'Settings could not be read: ' + e.message, 503);
   }
+}
+
+/** After a change written to the sheet: read the settings again on the next request. */
+export async function forgetConfig(env) {
+  const kept = await kvGet(env.DB, KEY);
+  if (kept) await kvPut(env.DB, KEY, { ...kept, fresh: 0 }, KEEP_SEC);
 }

@@ -108,3 +108,16 @@ test('snapshot replaces only that user\'s rows; session and error rows are added
   assert.equal(gas.sheet('יומן סשנים').rows().length, 1, 'sent twice, written once');
   assert.equal(gas.sheet('יומן טעויות').rows()[0][3], 'she is');
 });
+
+test('setSetting changes one user\'s voice or teacher name, and nothing else', () => {
+  const { gas, secret } = ready();
+  const r = call(gas, { secret, action: 'talkReport', items: [
+    { id: 1, kind: 'setSetting', user: 'אבא', key: 'voice', value: 'Kore' },
+    { id: 2, kind: 'setSetting', user: 'אבא', key: 'code', value: 'hacked' },
+    { id: 3, kind: 'setSetting', user: 'מישהו', key: 'voice', value: 'Kore' }
+  ] }).data.results;
+  assert.deepEqual(r.map((x) => x.ok), [true, false, false]);
+  const s = gas.sheet('הגדרות').getDataRange().getValues();
+  assert.deepEqual(s.find((x) => x[0] === 'voice').slice(2), ['Sulafat', 'Kore']);
+  assert.notEqual(s.find((x) => x[0] === 'code')[3], 'hacked');
+});

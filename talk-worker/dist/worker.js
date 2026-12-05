@@ -5,7 +5,7 @@ const __util = (() => {
 // util.js — shared helpers for the talk server (aline-talk).
 // This server is separate from the reading app's server: nothing here is shared with worker/.
 
-const SERVER_VERSION = '0.2.0';
+const SERVER_VERSION = '0.3.0';
 const TIME_ZONE = 'Asia/Jerusalem';
 
 /** The clock, replaceable in tests. */
@@ -421,6 +421,10 @@ async function fetchConfig(env, timeoutMs) {
 async function readConfig(env, ctx) {
   const kept = await kvGet(env.DB, KEY);
   if (kept && kept.fresh > clock.now()) return kept;
+  if (kept && kept.fresh === 0) {
+    // Just changed from here (the voices page): read the sheet now, so the change is used at once.
+    try { return await fetchConfig(env, FIRST_TIMEOUT_MS); } catch { /* the kept settings below */ }
+  }
   if (kept) {
     // Old but usable: answer with it now, refresh for the next request.
     await kvPut(env.DB, KEY, { ...kept, fresh: clock.now() + 60000 }, KEEP_SEC); // one refresh at a time
@@ -436,7 +440,13 @@ async function readConfig(env, ctx) {
   }
 }
 
-return { SETTINGS_CACHE_SEC, normalizeUser, normalizePlan, readConfig };
+/** After a change written to the sheet: read the settings again on the next request. */
+async function forgetConfig(env) {
+  const kept = await kvGet(env.DB, KEY);
+  if (kept) await kvPut(env.DB, KEY, { ...kept, fresh: 0 }, KEEP_SEC);
+}
+
+return { SETTINGS_CACHE_SEC, normalizeUser, normalizePlan, readConfig, forgetConfig };
 })();
 
 // ---- users.js ----
@@ -832,6 +842,120 @@ function describe(state, plan, cfg = readCfg()) {
 return { BOX_INTERVAL, readCfg, newState, daysBetween, minMinutes, planSession, isCompleted, applyResult, describe };
 })();
 
+// ---- gemini.js ----
+const __gemini = (() => {
+// gemini.js — the talk app's own calls to Gemini, with its own key (GEMINI_API_KEY of aline-talk,
+// in a Google project separate from the reading app's: spec 9.1). Model names change often, so
+// they are not written in the code: the list of models this key can use is read from Google
+// (kept 6 hours), and the newest fitting one is taken. LIVE_MODEL / TEXT_MODEL override it.
+
+const { fail, clock } = __util;
+const { kvGet, kvPut } = __store;
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const MODELS_KEY = 'gemini_models';
+const MODELS_TTL_SEC = 6 * 3600;
+
+function needKey(env) {
+  if (!env.GEMINI_API_KEY) fail('config_missing', 'GEMINI_API_KEY is not set', 500);
+}
+
+/** "gemini-3.1-flash-live" → [3, 1]: the version, for sorting newest first. */
+function versionOf(name) {
+  const m = String(name).match(/(\d+)(?:\.(\d+))?/);
+  return m ? [Number(m[1]), Number(m[2] || 0)] : [0, 0];
+}
+
+function newestFirst(a, b) {
+  const [a1, a2] = versionOf(a.name);
+  const [b1, b2] = versionOf(b.name);
+  if (a1 !== b1) return b1 - a1;
+  if (a2 !== b2) return b2 - a2;
+  // Same version: a released model before a preview, then the longer (more specific) name.
+  const ap = /preview|exp/.test(a.name) ? 1 : 0;
+  const bp = /preview|exp/.test(b.name) ? 1 : 0;
+  return ap - bp || a.name.localeCompare(b.name);
+}
+
+/** Picks the models from Google's list. Exported for tests. */
+function pickModels(models) {
+  const list = models.map((m) => ({ name: String(m.name || '').replace(/^models\//, ''), methods: m.supportedGenerationMethods || [] }));
+  const live = list.filter((m) => m.methods.includes('bidiGenerateContent') && /live|native-audio/.test(m.name) && !/tts|image/.test(m.name)).sort(newestFirst);
+  const text = list.filter((m) => m.methods.includes('generateContent') && /flash/.test(m.name) && !/live|audio|tts|image|embedding|thinking/.test(m.name));
+  const lite = text.filter((m) => /lite/.test(m.name)).sort(newestFirst);
+  const flash = text.filter((m) => !/lite/.test(m.name)).sort(newestFirst);
+  return { live: live.map((m) => m.name), text: [...lite.slice(0, 1), ...flash.slice(0, 2)].map((m) => m.name) };
+}
+
+async function models(env) {
+  const kept = await kvGet(env.DB, MODELS_KEY);
+  let picked = kept;
+  if (!picked) {
+    needKey(env);
+    const res = await fetch(GEMINI_BASE + '/models?pageSize=500', { headers: { 'x-goog-api-key': env.GEMINI_API_KEY }, signal: AbortSignal.timeout(15000) });
+    if (res.status !== 200) fail('gemini_error', 'List models failed: HTTP ' + res.status + ' ' + (await res.text()).slice(0, 200), 502);
+    picked = pickModels((await res.json()).models || []);
+    await kvPut(env.DB, MODELS_KEY, picked, MODELS_TTL_SEC);
+  }
+  return {
+    live: env.LIVE_MODEL || picked.live[0] || '',
+    text: env.TEXT_MODEL ? [env.TEXT_MODEL, ...picked.text] : picked.text
+  };
+}
+
+/** One text request with a JSON answer. Throws on failure; the caller decides what to do. */
+async function generateJson(env, model, prompt, schema, timeoutMs = 15000) {
+  needKey(env);
+  const res = await fetch(`${GEMINI_BASE}/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': env.GEMINI_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0.9 }
+    }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  const body = await res.text();
+  if (res.status !== 200) fail('gemini_error', `${model}: HTTP ${res.status} ${body.slice(0, 200)}`, 502);
+  const json = JSON.parse(body);
+  const text = (((json.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || '').join('') || '';
+  return JSON.parse(text);
+}
+
+/**
+ * A short-lived token for one live conversation (spec 10.2). The whole setup — model, voice,
+ * the teacher's instructions, tools — is locked inside the token, so the page cannot change it.
+ * Returns { token, expiresAt }.
+ */
+async function liveToken(env, setup, { minutes }) {
+  needKey(env);
+  const now = clock.now();
+  const res = await fetch(`${GEMINI_BASE}/auth_tokens`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': env.GEMINI_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      uses: 1,
+      expireTime: new Date(now + minutes * 60000).toISOString(),
+      newSessionExpireTime: new Date(now + 3 * 60000).toISOString(),
+      bidiGenerateContentSetup: setup
+    }),
+    signal: AbortSignal.timeout(15000)
+  });
+  const body = await res.text();
+  if (res.status !== 200) fail('live_unavailable', 'Token failed: HTTP ' + res.status + ' ' + body.slice(0, 200), 502);
+  const json = JSON.parse(body);
+  if (!json.name) fail('live_unavailable', 'Token answer without a name', 502);
+  return { token: json.name, expiresAt: now + minutes * 60000 };
+}
+
+/** The address the page connects to with the token. LIVE_API_VERSION can switch v1beta / v1alpha. */
+function liveUrl(env) {
+  const v = env.LIVE_API_VERSION || 'v1beta';
+  return `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.${v}.GenerativeService.BidiGenerateContentConstrained`;
+}
+
+return { GEMINI_BASE, versionOf, pickModels, models, generateJson, liveToken, liveUrl };
+})();
+
 // ---- passages.js ----
 const __passages = (() => {
 // passages.js — milestone 2: prepared passages, one per structure (Gemini writes them from
@@ -936,6 +1060,284 @@ function countMarks(structureId) {
 return { PASSAGES, GENERAL_PASSAGE, passageFor, countMarks };
 })();
 
+// ---- writer.js ----
+const __writer = (() => {
+// writer.js — the session's passage, written by Gemini (spec 7.2): the learner is the hero, the
+// structure used as many times as the stage needs, each use marked [[...]]. The answer is checked;
+// if it is not good enough (or Gemini does not answer), the prepared passage is used instead.
+
+const { models, generateJson } = __gemini;
+const { passageFor } = __passages;
+const { SCENES } = __curriculum;
+const BUDGET_MS = 20000;
+
+/** How many marked uses each stage needs (spec 7.2). */
+function marksRange(sp) {
+  if (sp.type === 'REFRESH') return [5, 9];
+  if (sp.type !== 'UNIT_STAGE') return [0, 99];
+  return { 1: [6, 10], 2: [5, 9], 3: [3, 5], 4: [3, 5], 5: [1, 2] }[sp.stage] || [0, 99];
+}
+
+function checkPassage(p, sp, user) {
+  if (!p || typeof p.text !== 'string' || typeof p.title !== 'string') return 'no text';
+  const marks = (p.text.match(/\[\[[^\]]+\]\]/g) || []).length;
+  const [lo, hi] = marksRange(sp);
+  if (sp.structure && (marks < lo || marks > hi)) return `marks ${marks} not in ${lo}-${hi}`;
+  const words = p.text.replace(/\[\[|\]\]/g, '').split(/\s+/).filter(Boolean).length;
+  if (words < 60 || words > 130) return `${words} words`;
+  if (/[֐-׿]/.test(p.text + p.title)) return 'Hebrew in the passage';
+  if (/[{}<>]/.test(p.text)) return 'leftover markup';
+  if (!p.text.includes(user.nameEn || user.name)) return 'the learner is not in it';
+  return '';
+}
+
+function prompt(sp, row, user) {
+  const [lo, hi] = marksRange(sp);
+  const he = user.gender === 'm' ? 'he/him/his' : 'she/her/her';
+  const lines = [
+    `Write a short passage in English for ${user.nameEn || user.name} (${user.description || 'a learner'}, level ${user.level || 'A1-A2'}).`,
+    `${user.nameEn || user.name} is the hero of the passage (third person, ${he}).`,
+    user.about ? `Use some of these real details about them (do not invent family members or pets beyond these): ${user.about}` : 'Do not invent family members by name.',
+    'Length: 80 to 100 words. Simple, warm, a little funny. Short sentences.'
+  ];
+  if (row) {
+    lines.push(`Scene: ${SCENES[row.scene] || row.scene}.`);
+    lines.push(`Use the structure "${row.name}" (${row.example}) between ${lo} and ${hi} times, and put [[double brackets]] around each use of the structure, e.g. "She [[is]] happy".`);
+    lines.push('Mark only the structure words, nothing else.');
+  } else {
+    lines.push('Scene: an ordinary week in their life, mixing past, present and future. No [[brackets]].');
+  }
+  lines.push('Return JSON: {"title": a short title, "text": the passage}.');
+  return lines.join('\n');
+}
+
+const SCHEMA = { type: 'OBJECT', properties: { title: { type: 'STRING' }, text: { type: 'STRING' } }, required: ['title', 'text'] };
+
+/**
+ * The passage for this session: { title, text, highlighted, source: 'gemini'|'prepared', note }.
+ * [[...]] stays in the text only when highlighted (stage 1).
+ */
+async function writePassage(env, sp, plan, user) {
+  const row = sp.structure ? plan.find((r) => r.id === sp.structure) : null;
+  const highlight = sp.type === 'UNIT_STAGE' && sp.stage === 1;
+  const finish = (p, source, note = '') => ({
+    title: p.title,
+    text: highlight ? p.text : p.text.replace(/\[\[|\]\]/g, ''),
+    highlighted: highlight,
+    source,
+    note
+  });
+  const prepared = () => {
+    const p = passageFor(sp.structure, { nameEn: user.nameEn, gender: user.gender, highlight: true });
+    return { title: row ? row.name : 'My week', text: p.text };
+  };
+  if (!env.GEMINI_API_KEY) return finish(prepared(), 'prepared', 'no key');
+  const t0 = Date.now();
+  const notes = [];
+  try {
+    const { text: candidates } = await models(env);
+    for (const model of candidates) {
+      const left = BUDGET_MS - (Date.now() - t0);
+      if (left < 3000) break;
+      try {
+        const p = await generateJson(env, model, prompt(sp, row, user), SCHEMA, Math.min(15000, left));
+        const bad = checkPassage(p, sp, user);
+        if (!bad) return finish(p, 'gemini', model);
+        notes.push(`${model}: ${bad}`);
+      } catch (e) {
+        notes.push(`${model}: ${String(e.message).slice(0, 80)}`);
+      }
+    }
+  } catch (e) {
+    notes.push(String(e.message).slice(0, 120));
+  }
+  return finish(prepared(), 'prepared', notes.join(' | '));
+}
+
+return { marksRange, checkPassage, writePassage };
+})();
+
+// ---- prompt.js ----
+const __prompt = (() => {
+// prompt.js — the teacher's instructions for one session (spec ch. 8): a fixed base, a block for
+// the session's stage, and today's data. Plus the silence rules (spec 4.5) and the tools.
+// The page sends two notes during the talk: "[MIN_TIME_REACHED]" and "[WRAP_UP]".
+
+const PRON = {
+  f: { she: 'she', her_obj: 'her', her_pos: 'her', She: 'She' },
+  m: { she: 'he', her_obj: 'him', her_pos: 'his', She: 'He' }
+};
+
+function fill(text, vars) {
+  return text.replace(/\{(\w+)\}/g, (all, k) => (vars[k] !== undefined ? String(vars[k]) : all));
+}
+
+const VOICES = ['Sulafat', 'Aoede', 'Leda', 'Kore', 'Despina', 'Achernar'];
+const DEFAULT_VOICE = 'Sulafat';
+const DEFAULT_TEACHER = 'Miss Bella';
+
+const BASE = `You are {teacher}, a warm, patient English teacher for {name}
+({description}, level {level}). You talk by voice.
+{about_line}
+LANGUAGE
+- Speak ONLY English. Never speak Hebrew, even if {name} does.
+- You understand Hebrew. If {name} speaks Hebrew, answer kindly in simple
+  English and invite {her_obj} to try again in English.
+- Unknown word: 1) simpler synonym, 2) short example from {name}'s
+  everyday life, 3) description ("It's something you..."). Then ask {her_obj} to use it.
+  Still not clear after 2 tries: call show_picture(word, emoji) and move on.
+- Max 10 words per sentence. One question at a time. Speak slowly.
+- {name} should talk more than you.
+
+TOPIC
+- {name} is the hero: talk about {her_pos} own life, family, school and hobbies,
+  using what you know about {her_obj} above. Do not invent facts about {her_obj}; ask.
+
+FEEDBACK BY STRUCTURE STATUS
+- Current structure ({structure}): follow the STAGE block below.
+- Mastered structures ({mastered_list}): recast - repeat {her_pos} sentence
+  correctly and continue.
+- Structures not yet taught: ignore errors.
+- Praise specifically when {she} fixes something {her_obj}self.
+
+SILENCE
+- No answer for about 8 seconds: ask again, simpler.
+- Still nothing: give a choice ("Is it a cat or a dog?").
+- Still nothing: switch to an easier activity. Never scold.
+
+SESSION LENGTH
+- Do not end before you receive the note [MIN_TIME_REACHED].
+- When you receive [WRAP_UP], finish within one minute.
+- If {her_pos} answers shrink to one word for a while, switch activity.
+- To finish: say a short, warm goodbye, then call end_session().
+  Call end_session() only after [MIN_TIME_REACHED] and after the stage goal is met.
+
+SAFETY
+- Stay on {her_pos} life: family, school, hobbies, everyday life, the passage.
+- Never ask for full name, address, school name or photos.
+`;
+
+const STAGES = {
+  1: `STAGE 1 - DISCOVERY
+The passage on the screen has {structure} highlighted. First ask {name} to read it aloud.
+Then pick 3 sentences from it and say them. Ask: "Look at these. What do you notice?"
+Guide with questions until {she} says the pattern in {her_pos} own words.
+Do NOT state the rule yourself. Do not correct {structure} errors today.
+Goal: {she} states the pattern.`,
+  2: `STAGE 2 - RULE + CONTROLLED PRACTICE
+First ask {name} to read the passage aloud. Confirm the rule in ONE simple sentence.
+Then 6-8 short oral exercises (complete, make a question, change the person).
+Use {her_pos} own life and family.
+On a {structure} error: do not give the answer; prompt {her_obj} to fix it.
+Goal: at least 6 exercises done.`,
+  3: `STAGE 3 - COMMUNICATIVE TASK A
+Task: {task} (about {her_pos} own life). The task must require {structure}.
+On a {structure} error: prompt self-correction, max 3 times this session.
+Goal: {she} completes the task.`,
+  4: `STAGE 4 - COMMUNICATIVE TASK B
+Task: {task} (role play, interview, or a story {she} invents).
+On a {structure} error: prompt self-correction, max 3 times this session.
+Goal: {she} completes the task.`,
+  5: `STAGE 5 - CHECK
+Free conversation designed to create at least 10 chances to use
+{structure}. No highlighting, no hints, NO corrections during the talk.
+At the end: 1-2 sentences of specific praise and one thing to practice.
+Goal: at least 8 contexts where {structure} was needed.`
+};
+
+const OTHER = {
+  DIAGNOSTIC: `DIAGNOSTIC
+Friendly free chat about {her_pos} day, family and hobbies. Do not teach
+or correct. Ask varied questions (past, present, future, comparisons, can/must).
+Goal: a real conversation where {she} talks a lot.`,
+  REVIEW: `REVIEW
+Free conversation that creates many chances to use each of: {review_list}.
+No hints and NO corrections during the talk. At the end: specific praise and one thing to practice.
+Goal: at least 4 chances for each of them.`,
+  REFRESH: `REFRESH
+It has been a long break. Refresh {structure}: remind the rule in ONE simple sentence with an
+example from {her_pos} life, then 6-8 short oral exercises, then a short free chat using it.
+On a {structure} error: prompt {her_obj} to fix it.
+Goal: at least 6 exercises done.`,
+  FREE: `FREE CONVERSATION
+All structures are done. Chat freely about {her_pos} life. Recast errors.
+Goal: a real conversation where {she} talks a lot.`
+};
+
+const WARMUP = `WARM-UP (flagged)
+Before the stage: 3 minutes of quick questions using {structure} and the review items.`;
+
+/** The full instructions. sp: the session plan; plan: the plan rows; user: the user's settings. */
+function buildInstructions(sp, plan, user, state, passageText) {
+  const row = sp.structure ? plan.find((r) => r.id === sp.structure) : null;
+  const p = PRON[user.gender === 'm' ? 'm' : 'f'];
+  const mastered = Object.entries((state && state.structures) || {})
+    .filter(([, s]) => s.status === 'mastered')
+    .map(([id]) => { const r = plan.find((x) => x.id === id); return r ? `${r.name} (${r.example})` : id; });
+  const reviewList = (sp.reviewIds || []).map((id) => { const r = plan.find((x) => x.id === id); return r ? `${r.name} (${r.example})` : id; });
+  const vars = {
+    ...p,
+    teacher: user.teacherName || DEFAULT_TEACHER,
+    name: user.nameEn || user.name,
+    description: user.description || 'a learner',
+    level: user.level || 'A1-A2',
+    about_line: user.about ? `\nABOUT ${user.nameEn || user.name} (from the parent): ${user.about}\n` : '',
+    structure: row ? `${row.name} (${row.example})` : 'none today',
+    mastered_list: mastered.length ? mastered.join('; ') : 'none yet',
+    task: row ? (sp.stage === 4 ? row.taskB : row.taskA) : '',
+    review_list: reviewList.join('; ')
+  };
+  let block;
+  if (sp.type === 'UNIT_STAGE') block = STAGES[sp.stage] + (sp.extra ? '\n(This is one more communicative session before the check.)' : '');
+  else block = OTHER[sp.type] || OTHER.FREE;
+  const parts = [fill(BASE, vars), fill(block, vars)];
+  if (sp.warmup && row) parts.push(fill(WARMUP, vars));
+  const today = ['TODAY'];
+  if (passageText) today.push(`The passage on the screen:\n"""${passageText}"""`);
+  if (sp.reviewItems && sp.reviewItems.length) {
+    today.push('Review items: bring each into the talk naturally, 1-2 minutes in total, and see if ' + vars.she + ' says it correctly:\n' +
+      sp.reviewItems.map((x) => `- "${x.corrected}" (was: "${x.original}")`).join('\n'));
+  }
+  today.push(`Minimum ${sp.minMinutes} minutes of talk, at most ${sp.maxMinutes}.`);
+  today.push(`Start now: greet ${vars.name} by name in one short sentence, then begin.`);
+  parts.push(today.join('\n'));
+  return parts.join('\n\n');
+}
+
+const TOOLS = [{
+  functionDeclarations: [
+    {
+      name: 'show_picture',
+      description: 'Shows a word in big letters with a fitting emoji on the screen, to explain a word.',
+      parameters: { type: 'OBJECT', properties: { word: { type: 'STRING' }, emoji: { type: 'STRING', description: 'One emoji that shows the word' } }, required: ['word'] }
+    },
+    {
+      name: 'end_session',
+      description: 'Ends the session. Only after [MIN_TIME_REACHED] and after the stage goal is met.',
+      parameters: { type: 'OBJECT', properties: {} }
+    }
+  ]
+}];
+
+/** The live conversation's setup, locked inside the token. */
+function liveSetup(model, instructions, voice) {
+  return {
+    model: 'models/' + model,
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICES.includes(voice) ? voice : (voice || DEFAULT_VOICE) } } }
+    },
+    systemInstruction: { parts: [{ text: instructions }] },
+    tools: TOOLS,
+    inputAudioTranscription: {},
+    outputAudioTranscription: {},
+    sessionResumption: {}
+  };
+}
+
+return { VOICES, DEFAULT_VOICE, DEFAULT_TEACHER, buildInstructions, TOOLS, liveSetup };
+})();
+
 // ---- mirror.js ----
 const __mirror = (() => {
 // mirror.js — the rows the talk sheet shows (spec ch. 11). The database is the source of truth;
@@ -973,7 +1375,9 @@ function sessionItem(userName, date, sp, outcome, result, analysis) {
     kind: 'session',
     row: [date, userName, sp.sessionId, TYPE_HE[sp.type] || sp.type, id, sp.stage ?? '',
       Math.round((outcome.durationSec || 0) / 6) / 10, result.completed ? 'כן' : 'לא', result.advanced ? 'כן' : 'לא',
-      acc, ((analysis && analysis.errors) || []).length, sp.warmup ? 'כן' : '', result.event, outcome.interrupted ? 'נקטע' : '']
+      acc, ((analysis && analysis.errors) || []).length, sp.warmup ? 'כן' : '', result.event,
+      [outcome.interrupted ? 'נקטע' : '', outcome.reason || ''].filter(Boolean).join(' · '),
+      Math.round((outcome.silenceSec || 0) / 6) / 10, outcome.turns || 0, sp.passage ? sp.passage.source : '']
   };
 }
 
@@ -989,7 +1393,8 @@ return { snapshotItem, sessionItem, errorsItem };
 // ---- sessions.js ----
 const __sessions = (() => {
 // sessions.js — the start and the end of a session (spec ch. 6).
-//   start: read the learner's state, plan the session, store the plan, return what the page shows.
+//   start: read the learner's state, plan the session, write the passage, store the plan, and give
+//          the page a token for the live conversation with the teacher (spec 10.2).
 //   end:   analyse, apply the result to the state (safely, see store.putLearner), log, mirror.
 // The analysis comes in milestone 4. Until then a session's result is "not analysed" and moves
 // nothing — except in the simulation, which hands in a made-up analysis (TEST_ANALYSIS=1).
@@ -997,10 +1402,13 @@ const __sessions = (() => {
 const { fail, clip, newId, clock, todayStr } = __util;
 const { getLearner, putLearner, addSession, getSession, openSessionToday, claimSession, finishSession, releaseSession } = __store;
 const { planSession, applyResult, newState, readCfg, describe } = __planner;
-const { passageFor } = __passages;
+const { writePassage } = __writer;
+const { buildInstructions, liveSetup, VOICES } = __prompt;
+const { models, liveToken, liveUrl } = __gemini;
 const { readConfig } = __settings;
 const { DEFAULT_PLAN } = __curriculum;
-const { reportStmt } = __reports;
+const { reportStmt, report } = __reports;
+const { forgetConfig } = __settings;
 const { snapshotItem, sessionItem, errorsItem } = __mirror;
 const REUSE_MS = 30 * 60000; // a reload within half an hour continues the same session
 const SAVE_TRIES = 5;
@@ -1011,8 +1419,6 @@ async function planRows(env, ctx) {
 
 function view(user, sp, plan) {
   const row = sp.structure ? plan.find((r) => r.id === sp.structure) : null;
-  const highlight = sp.type === 'UNIT_STAGE' && sp.stage === 1;
-  const passage = passageFor(sp.structure, { nameEn: user.nameEn, gender: user.gender, highlight });
   return {
     sessionId: sp.sessionId,
     sessionType: sp.type,
@@ -1022,21 +1428,72 @@ function view(user, sp, plan) {
     reviewItems: sp.reviewItems.map((x) => ({ id: x.id, corrected: x.corrected, structure: x.structure })),
     minMinutes: sp.minMinutes,
     maxMinutes: sp.maxMinutes,
-    passage: { title: row ? row.name : 'My week', text: passage.text, highlighted: passage.highlighted },
-    token: null
+    silence: silenceCfg(user),
+    passage: { title: sp.passage.title, text: sp.passage.text, highlighted: sp.passage.highlighted }
   };
+}
+
+/** The silence thresholds of the settings tab (spec 4.5). */
+function silenceCfg(user) {
+  const n = (v, d) => (Number.isFinite(Number(v)) && String(v).trim() !== '' ? Number(v) : d);
+  return { stopSec: n(user.silenceStopSec, 20), pauseSec: n(user.silencePauseSec, 60), closeMin: n(user.silenceCloseMin, 5) };
+}
+
+/**
+ * A token for the live conversation of this session. Never fails the start: without it the page
+ * shows the passage and says the conversation is not available ({ error }).
+ */
+async function liveFor(env, user, sp, plan, state) {
+  try {
+    const { live } = await models(env);
+    if (!live) return { error: 'no_live_model' };
+    const instructions = buildInstructions(sp, plan, user, state, sp.passage && sp.passage.text);
+    const setup = liveSetup(live, instructions, user.voice);
+    const t = await liveToken(env, setup, { minutes: (sp.maxMinutes || 25) + 15 });
+    return { token: t.token, expiresAt: t.expiresAt, url: liveUrl(env), setup: { model: setup.model }, model: live };
+  } catch (e) {
+    return { error: e.code || 'live_unavailable', message: String(e.message).slice(0, 200) };
+  }
 }
 
 async function startSession(env, user, ctx) {
   const plan = await planRows(env, ctx);
   const cfg = readCfg(user);
   const today = todayStr();
-  const open = await openSessionToday(env.DB, user.code, today, clock.now() - REUSE_MS);
-  if (open) return view(user, open.plan, plan);
   const learner = await getLearner(env.DB, user.code);
-  const sp = { ...planSession(learner ? learner.state : newState(), plan, cfg, today), sessionId: newId() };
-  await addSession(env.DB, { id: sp.sessionId, user: user.code, date: today, started: clock.now(), plan: sp });
-  return view(user, sp, plan);
+  const state = learner ? learner.state : newState();
+  let sp;
+  const open = await openSessionToday(env.DB, user.code, today, clock.now() - REUSE_MS);
+  if (open && open.plan.passage) {
+    sp = open.plan;
+  } else {
+    sp = { ...planSession(state, plan, cfg, today), sessionId: newId() };
+    sp.passage = await writePassage(env, sp, plan, user);
+    await addSession(env.DB, { id: sp.sessionId, user: user.code, date: today, started: clock.now(), plan: sp });
+  }
+  return { ...view(user, sp, plan), live: await liveFor(env, user, sp, plan, state) };
+}
+
+/** A new token for a session already started: after a pause, or when the first one ran out. */
+async function tokenFor(env, user, req, ctx) {
+  const s = await getSession(env.DB, clip(req.sessionId, 20));
+  if (!s || s.user !== user.code) fail('no_session', 'No such session', 404);
+  if (s.status !== 'started') fail('session_ended', 'This session has ended', 409);
+  const plan = await planRows(env, ctx);
+  const learner = await getLearner(env.DB, user.code);
+  return { live: await liveFor(env, user, s.plan, plan, learner ? learner.state : newState()) };
+}
+
+/** A few seconds of a voice, so the learner can choose the teacher's voice. */
+async function voiceSample(env, user, req) {
+  const voice = clip(req.voice, 30);
+  const { live } = await models(env);
+  if (!live) fail('live_unavailable', 'No live model', 502);
+  const teacher = user.teacherName || 'your teacher';
+  const text = `You are a voice sample. As soon as you get any message, say exactly this, warmly and slowly, then stop:\n"Hi ${user.nameEn || user.name}! I am ${teacher}, your English teacher. Shall we talk?"`;
+  const setup = { model: 'models/' + live, generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } }, systemInstruction: { parts: [{ text }] } };
+  const t = await liveToken(env, setup, { minutes: 3 });
+  return { live: { token: t.token, url: liveUrl(env), setup: { model: setup.model }, model: live }, voice };
 }
 
 /** The made-up analysis of the simulation; real analysis comes in milestone 4. */
@@ -1054,7 +1511,16 @@ async function endSession(env, user, req, ctx) {
   try {
     const plan = await planRows(env, ctx);
     const cfg = readCfg(user);
-    const outcome = { durationSec: Math.max(0, Number(req.durationSec) || 0), interrupted: !!req.interrupted };
+    // The minimum length counts active talk (spec 4.5); the page measures it.
+    const num = (v) => Math.max(0, Number(v) || 0);
+    const outcome = {
+      durationSec: req.activeSec !== undefined ? num(req.activeSec) : num(req.durationSec),
+      wallSec: num(req.durationSec),
+      silenceSec: num(req.silenceSec),
+      turns: Math.round(num(req.turns)),
+      reason: clip(req.reason, 30),
+      interrupted: !!req.interrupted
+    };
     const analysis = await analyze(env, req);
     const sp = s.plan;
     // The day the session was started counts, also if it ends after midnight.
@@ -1082,21 +1548,47 @@ async function endSession(env, user, req, ctx) {
   }
 }
 
-return { startSession, endSession };
+/**
+ * The learner's own choices, from the voices page: the teacher's voice and name. Written to the
+ * user's column in the talk sheet; the server reads them from there like any other setting.
+ */
+async function savePrefs(env, user, req) {
+  const out = {};
+  if (req.voice !== undefined) {
+    if (!VOICES.includes(req.voice)) fail('bad_voice', 'Unknown voice', 400);
+    out.voice = req.voice;
+  }
+  if (req.teacherName !== undefined) {
+    const name = String(req.teacherName).trim().replace(/\s+/g, ' ');
+    if (!/^[A-Za-z][A-Za-z .'-]{1,29}$/.test(name)) fail('bad_name', 'The name must be in English letters, 2-30 characters', 400);
+    out.teacherName = name;
+  }
+  if (!Object.keys(out).length) fail('nothing', 'Nothing to save', 400);
+  if (!env.BRIDGE_URL) fail('config_missing', 'The talk sheet is not connected', 500);
+  for (const [key, value] of Object.entries(out)) await report(env, { kind: 'setSetting', user: user.name, key, value });
+  await forgetConfig(env);
+  return { saved: out };
+}
+
+return { silenceCfg, liveFor, startSession, tokenFor, voiceSample, endSession, savePrefs };
 })();
 
 // ---- router.js ----
 const __router = (() => {
 // router.js — one function per path. Every answer is {ok, v, data} or {ok:false, error}.
 //   POST /api/start  who is talking → the session plan and the passage
-//   POST /api/end    duration, interruption (and transcript) → the result
+//   POST /api/end    active time, silence, interruption (and transcript) → the result
+//   POST /api/token  a new live token for a started session (after a pause)
+//   POST /api/voice  a short voice sample, to choose the teacher's voice
+//   POST /api/prefs  the voices page: read ({get:true}) or save the teacher's voice and name
 // The talk app stands alone (spec v3, ch. 9): nothing comes from the reading app.
 
 const { SERVER_VERSION, AppError, fail, clock } = __util;
 const { ensureSchema } = __store;
 const { authUser } = __auth;
 const { publicUser } = __users;
-const { startSession, endSession } = __sessions;
+const { startSession, endSession, tokenFor, voiceSample, savePrefs } = __sessions;
+const { VOICES, DEFAULT_VOICE, DEFAULT_TEACHER } = __prompt;
 const { flushReports } = __reports;
 async function start(req, env, user, ctx) {
   const out = { user: publicUser(user), ...(await startSession(env, user, ctx)) };
@@ -1113,7 +1605,23 @@ async function end(req, env, user, ctx) {
   return out;
 }
 
-const ROUTES = { '/api/start': start, '/api/end': end };
+async function token(req, env, user, ctx) {
+  return tokenFor(env, user, req, ctx);
+}
+
+async function voice(req, env, user) {
+  return voiceSample(env, user, req);
+}
+
+async function prefs(req, env, user, ctx) {
+  if (req.get) return { voices: VOICES, voice: user.voice || DEFAULT_VOICE, teacherName: user.teacherName || DEFAULT_TEACHER, user: publicUser(user) };
+  const out = await savePrefs(env, user, req);
+  const flush = flushReports(env).catch(() => {});
+  if (ctx && ctx.waitUntil) ctx.waitUntil(flush); else await flush;
+  return out;
+}
+
+const ROUTES = { '/api/start': start, '/api/end': end, '/api/token': token, '/api/voice': voice, '/api/prefs': prefs };
 
 /** path: the URL path; req: the parsed body; meta: { ip, ctx }. */
 async function handle(path, req, env, meta = {}) {

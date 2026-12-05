@@ -1,13 +1,17 @@
 // router.js — one function per path. Every answer is {ok, v, data} or {ok:false, error}.
 //   POST /api/start  who is talking → the session plan and the passage
-//   POST /api/end    duration, interruption (and transcript) → the result
+//   POST /api/end    active time, silence, interruption (and transcript) → the result
+//   POST /api/token  a new live token for a started session (after a pause)
+//   POST /api/voice  a short voice sample, to choose the teacher's voice
+//   POST /api/prefs  the voices page: read ({get:true}) or save the teacher's voice and name
 // The talk app stands alone (spec v3, ch. 9): nothing comes from the reading app.
 
 import { SERVER_VERSION, AppError, fail, clock } from './util.js';
 import { ensureSchema } from './store.js';
 import { authUser } from './auth.js';
 import { publicUser } from './users.js';
-import { startSession, endSession } from './sessions.js';
+import { startSession, endSession, tokenFor, voiceSample, savePrefs } from './sessions.js';
+import { VOICES, DEFAULT_VOICE, DEFAULT_TEACHER } from './prompt.js';
 import { flushReports } from './reports.js';
 
 async function start(req, env, user, ctx) {
@@ -25,7 +29,23 @@ async function end(req, env, user, ctx) {
   return out;
 }
 
-const ROUTES = { '/api/start': start, '/api/end': end };
+async function token(req, env, user, ctx) {
+  return tokenFor(env, user, req, ctx);
+}
+
+async function voice(req, env, user) {
+  return voiceSample(env, user, req);
+}
+
+async function prefs(req, env, user, ctx) {
+  if (req.get) return { voices: VOICES, voice: user.voice || DEFAULT_VOICE, teacherName: user.teacherName || DEFAULT_TEACHER, user: publicUser(user) };
+  const out = await savePrefs(env, user, req);
+  const flush = flushReports(env).catch(() => {});
+  if (ctx && ctx.waitUntil) ctx.waitUntil(flush); else await flush;
+  return out;
+}
+
+const ROUTES = { '/api/start': start, '/api/end': end, '/api/token': token, '/api/voice': voice, '/api/prefs': prefs };
 
 /** path: the URL path; req: the parsed body; meta: { ip, ctx }. */
 export async function handle(path, req, env, meta = {}) {
