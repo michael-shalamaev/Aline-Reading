@@ -77,6 +77,7 @@ function talkReport(items) {
           if (it.id) cache.put(doneKey, '1', 21600);
           return { id: it.id, ok: true };
         } catch (e) {
+          console.error('talkReport: ' + it.kind + ' ' + it.id + ': ' + ((e && e.message) || e)); // shown in Executions
           return { id: it.id, ok: false, error: String((e && e.message) || e) };
         }
       })

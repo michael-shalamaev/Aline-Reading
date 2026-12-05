@@ -200,3 +200,35 @@ test('without TEST_ANALYSIS, an analysis sent by the page is ignored', async () 
   assert.deepEqual([r.json.data.analysed, r.json.data.completed], [false, false]);
   clock.now = () => Date.now();
 });
+
+test('a row the sheet fails to write is kept with its error and tried again, not lost', async () => {
+  const { gas, env, alin } = setup();
+  clock.now = () => at(1);
+  await post(env, '/api/start', { code: alin }); // queues the plan for the sheet
+  const real = gas.ctx.seedPlan;
+  gas.ctx.seedPlan = () => { throw new Error('sheet is protected'); };
+  await worker.scheduled({}, env);
+  const row = await env.DB.prepare('SELECT tries, last_error FROM reports').first();
+  assert.deepEqual([row.tries, row.last_error], [1, 'sheet is protected']);
+  assert.equal(gas.sheet('תוכנית').rows().length, 0);
+  gas.ctx.seedPlan = real;
+  clock.now = () => at(1, 5);
+  await worker.scheduled({}, env);
+  assert.equal(gas.sheet('תוכנית').rows().length, 24);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM reports').first()).n, 0);
+  clock.now = () => Date.now();
+});
+
+test('starting a session sends waiting rows right away (in the background)', async () => {
+  const { gas, env, alin } = setup();
+  clock.now = () => at(1);
+  const waits = [];
+  const ctx = { waitUntil: (p) => waits.push(p) };
+  const res = await worker.fetch(new Request('https://aline-talk.test/api/start', {
+    method: 'POST', headers: { Origin: 'https://michael-shalamaev.github.io' }, body: JSON.stringify({ code: alin })
+  }), env, ctx);
+  assert.equal((await res.json()).ok, true);
+  await Promise.all(waits);
+  assert.equal(gas.sheet('תוכנית').rows().length, 24);
+  clock.now = () => Date.now();
+});

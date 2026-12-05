@@ -236,16 +236,30 @@ async function flushReports(env) {
   const rows = (claimed.results || []).sort((a, b) => a.id - b.id);
   if (!rows.length) return { sent: 0, failed: 0 };
   const items = rows.map((r) => ({ ...JSON.parse(r.item), id: r.id }));
+  let data;
   try {
-    await bridgeCall(env, 'talkReport', { items }, SEND_TIMEOUT_MS);
+    data = await bridgeCall(env, 'talkReport', { items }, SEND_TIMEOUT_MS);
   } catch (e) {
-    const stmts = rows.map((r) => env.DB.prepare('UPDATE reports SET tries = tries + 1, next_at = ?, last_error = ? WHERE id = ?')
-      .bind(now + Math.min(30 * 60000, 30000 * 2 ** r.tries), String(e.message).slice(0, 300), r.id));
-    await env.DB.batch(stmts);
+    await retryLater(env, rows, now, e.message);
     return { sent: 0, failed: rows.length };
   }
-  await env.DB.batch(rows.map((r) => env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(r.id)));
-  return { sent: rows.length, failed: 0 };
+  // The bridge answers per row: a row it could not write is kept, with its error, and tried again.
+  const byId = new Map(((data && data.results) || []).map((x) => [x.id, x]));
+  const done = rows.filter((r) => { const x = byId.get(r.id); return !x || x.ok; });
+  const failed = rows.filter((r) => { const x = byId.get(r.id); return x && !x.ok; });
+  const stmts = done.map((r) => env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(r.id));
+  for (const r of failed) stmts.push(retryStmt(env, r, now, byId.get(r.id).error || 'failed in the sheet'));
+  if (stmts.length) await env.DB.batch(stmts);
+  return { sent: done.length, failed: failed.length };
+}
+
+function retryStmt(env, r, now, error) {
+  return env.DB.prepare('UPDATE reports SET tries = tries + 1, next_at = ?, last_error = ? WHERE id = ?')
+    .bind(now + Math.min(30 * 60000, 30000 * 2 ** r.tries), String(error).slice(0, 300), r.id);
+}
+
+async function retryLater(env, rows, now, error) {
+  await env.DB.batch(rows.map((r) => retryStmt(env, r, now, error)));
 }
 
 async function pendingReports(env) {
@@ -1085,7 +1099,10 @@ const { publicUser } = __users;
 const { startSession, endSession } = __sessions;
 const { flushReports } = __reports;
 async function start(req, env, user, ctx) {
-  return { user: publicUser(user), ...(await startSession(env, user, ctx)) };
+  const out = { user: publicUser(user), ...(await startSession(env, user, ctx)) };
+  // Rows waiting for the sheet (e.g. the plan, the first time) are sent now, in the background.
+  if (ctx && ctx.waitUntil) ctx.waitUntil(flushReports(env).catch(() => {}));
+  return out;
 }
 
 async function end(req, env, user, ctx) {

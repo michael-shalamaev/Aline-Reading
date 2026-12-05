@@ -11,7 +11,10 @@ import { startSession, endSession } from './sessions.js';
 import { flushReports } from './reports.js';
 
 async function start(req, env, user, ctx) {
-  return { user: publicUser(user), ...(await startSession(env, user, ctx)) };
+  const out = { user: publicUser(user), ...(await startSession(env, user, ctx)) };
+  // Rows waiting for the sheet (e.g. the plan, the first time) are sent now, in the background.
+  if (ctx && ctx.waitUntil) ctx.waitUntil(flushReports(env).catch(() => {}));
+  return out;
 }
 
 async function end(req, env, user, ctx) {
