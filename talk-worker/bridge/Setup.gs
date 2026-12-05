@@ -60,21 +60,6 @@ var FIRST_USERS = [
   { name: 'אבא', nameEn: 'Dad', gender: 'זכר', description: 'an adult learner' }
 ];
 
-function onOpen() {
-  SpreadsheetApp.getUi().createMenu('שיחה עם המורה')
-    .addItem('הקמה ותיקון של הלשוניות', 'setup')
-    .addItem('הוספת משתמש', 'addUser')
-    .addItem('יצירת קודים וקישורים חסרים', 'writeCodesAndLinks')
-    .addToUi();
-}
-
-function ss() { return SpreadsheetApp.getActiveSpreadsheet(); }
-
-function tab(name) {
-  var sh = ss().getSheetByName(name);
-  return sh || ss().insertSheet(name);
-}
-
 /** Builds or repairs everything. Safe to run again: nothing filled in is overwritten. */
 function setup() {
   Object.keys(HEADERS).forEach(function (k) {
@@ -90,6 +75,13 @@ function setup() {
   }
   Logger.log('הסוד של הגשר (BRIDGE_SECRET), להעתקה לקלאודפלייר: ' + PropertiesService.getScriptProperties().getProperty('BRIDGE_SECRET'));
   Logger.log('אחרי הפריסה, הכתובת של הגשר היא כתובת יישום האינטרנט (BRIDGE_URL).');
+}
+
+function ss() { return SpreadsheetApp.getActiveSpreadsheet(); }
+
+function tab(name) {
+  var sh = ss().getSheetByName(name);
+  return sh || ss().insertSheet(name);
 }
 
 function setupSettings() {
@@ -163,4 +155,17 @@ function makeCode(n) {
   var out = '';
   for (var i = 0; i < n; i++) out += abc.charAt(parseInt(hex.substr(i * 2, 2), 16) % abc.length);
   return out;
+}
+
+/** The sheet's menu. Runs by itself when the sheet opens; running it from the editor does nothing. */
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi().createMenu('שיחה עם המורה')
+      .addItem('הקמה ותיקון של הלשוניות', 'setup')
+      .addItem('הוספת משתמש', 'addUser')
+      .addItem('יצירת קודים וקישורים חסרים', 'writeCodesAndLinks')
+      .addToUi();
+  } catch (e) {
+    Logger.log('התפריט נוצר רק כשפותחים את הגיליון. כדי להקים את הלשוניות מריצים את setup.');
+  }
 }
