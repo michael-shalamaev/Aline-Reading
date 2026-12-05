@@ -103,6 +103,9 @@ function applyItem(it) {
     case 'seedPlan':
       seedPlan(it.rows || []);
       return;
+    case 'setSetting':
+      setSetting(it.user, it.key, it.value);
+      return;
     default:
       throw new Error('Unknown item: ' + it.kind);
   }
@@ -126,6 +129,20 @@ function appendRows(name, rows) {
   var sh = tab(name);
   var width = HEADERS[keyOf(name)].length;
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, width).setValues(rows.map(function (r) { return pad(r, width); }));
+}
+
+/** One setting of one user (the learner's choice of voice or teacher name, from the voices page). */
+function setSetting(user, key, value) {
+  if (['voice', 'teacherName'].indexOf(key) < 0) throw new Error('Not allowed: ' + key);
+  var sh = tab(TABS.settings);
+  var values = sh.getDataRange().getValues();
+  var nameRow = -1, keyRow = -1;
+  values.forEach(function (r, i) { if (r[0] === 'name') nameRow = i; if (r[0] === key) keyRow = i; });
+  if (nameRow < 0 || keyRow < 0) throw new Error('Settings rows missing: run setup');
+  for (var col = 2; col < values[0].length; col++) {
+    if (String(values[nameRow][col]).trim() === String(user)) { sh.getRange(keyRow + 1, col + 1).setValue(value); return; }
+  }
+  throw new Error('No such user: ' + user);
 }
 
 /** The default plan, written once when the plan tab is still empty. */

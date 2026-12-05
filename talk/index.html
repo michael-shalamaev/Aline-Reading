@@ -33,7 +33,34 @@
         <h2 id="passage-title" lang="en" dir="ltr"></h2>
         <p id="passage-text" lang="en" dir="ltr" class="passage"></p>
       </article>
-      <p class="muted">השיחה עם המורה תגיע בקרוב. בינתיים אפשר לקרוא את הקטע בקול.</p>
+
+      <div id="live-off" class="notice" hidden></div>
+      <button type="button" id="start-talk" class="big" hidden>מתחילים לדבר עם המורה 🎤</button>
+      <a href="voices.html" id="voices-link" class="link small">לבחור את השם והקול של המורה</a>
+
+      <div id="talk-panel" hidden>
+        <p id="talk-status" class="status"></p>
+        <div class="bar" aria-hidden="true"><div id="bar-fill"></div></div>
+        <p id="progress-text" class="muted small"></p>
+        <ol id="transcript" class="transcript" dir="ltr" lang="en"></ol>
+        <button type="button" id="end-talk" class="secondary">סיימתי</button>
+      </div>
+
+      <div id="pause-box" class="notice" hidden>
+        <p>השיחה הושהתה, כי היה שקט ארוך.</p>
+        <button type="button" id="resume-talk">להמשיך לדבר</button>
+      </div>
+
+      <div id="word-card" class="word-card" hidden>
+        <div id="word-emoji" class="emoji"></div>
+        <div id="word-text" lang="en" dir="ltr"></div>
+      </div>
+    </section>
+
+    <section data-screen="done" hidden>
+      <h1 id="done-title"></h1>
+      <p id="done-text"></p>
+      <button type="button" id="done-again" class="secondary">חזרה למסך הפתיחה</button>
     </section>
   </main>
 

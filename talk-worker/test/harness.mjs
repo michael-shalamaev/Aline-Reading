@@ -10,7 +10,10 @@ export const USERS = [
   { code: 'alin-code-123', name: 'אלין', nameEn: 'Alin' },
   { code: 'abba-code-456', name: 'אבא', gender: 'זכר' },
   { code: 'off-code-789', name: 'כבוי', active: false },
-  { code: 'dana-code-321', name: 'דנה', nameEn: 'Dana' }
+  { code: 'dana-code-321', name: 'דנה', nameEn: 'Dana' },
+  // Short times, for the live conversation in the browser test.
+  { code: 'kiki-code-111', name: 'קיקי', nameEn: 'Kiki', baseMinutes: 0.1, maxMinutes: 2 },
+  { code: 'tali-code-654', name: 'טלי', nameEn: 'Tali', baseMinutes: 5, silenceStopSec: 1, silencePauseSec: 3, silenceCloseMin: 1 }
 ];
 
 export function makeEnv(over = {}) {
