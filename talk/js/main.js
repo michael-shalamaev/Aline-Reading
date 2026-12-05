@@ -1,4 +1,4 @@
-// main.js — the talk page, milestone 1: who is talking, and a passage where they are the hero.
+// main.js — the talk page: who is talking, what this session is, and its passage (the learner is the hero).
 // The live conversation (milestone 3) and the character (milestone 5) come later.
 // The talk app stands alone: nothing here reads or links to the reading app (spec v3, ch. 9).
 // No service worker here.
@@ -30,6 +30,30 @@ function showError(code, retry) {
   show('error');
 }
 
+const TYPE_HE = { DIAGNOSTIC: 'שיחת היכרות', UNIT_STAGE: 'שלב', REFRESH: 'ריענון', REVIEW: 'חזרה', FREE: 'שיחה חופשית' };
+
+/** "שלב 1 · to be (present)": what this session is, in one short line. */
+function sessionLine(d) {
+  const parts = [d.sessionType === 'UNIT_STAGE' ? `שלב ${d.stage}` : (TYPE_HE[d.sessionType] || '')];
+  if (d.structure) parts.push(d.structure.name);
+  if (d.warmup) parts.push('עם חימום');
+  parts.push(`לפחות ${d.minMinutes} דקות`);
+  return parts.filter(Boolean).join(' · ');
+}
+
+/** The passage, with [[...]] shown highlighted (stage 1). Text only, never HTML from the server. */
+function renderPassage(el, text) {
+  el.textContent = '';
+  for (const part of String(text).split(/(\[\[[^\]]*\]\])/)) {
+    const m = part.match(/^\[\[([^\]]*)\]\]$/);
+    if (m) {
+      const mark = document.createElement('mark');
+      mark.textContent = m[1];
+      el.appendChild(mark);
+    } else if (part) el.appendChild(document.createTextNode(part));
+  }
+}
+
 async function boot() {
   $('version').textContent = 'v' + VERSION;
   const code = readCode();
@@ -40,7 +64,8 @@ async function boot() {
     $('version').textContent = `v${VERSION} · שרת ${version}`;
     $('hello').textContent = `שלום ${data.user.name}!`;
     $('passage-title').textContent = data.passage.title;
-    $('passage-text').textContent = data.passage.text;
+    renderPassage($('passage-text'), data.passage.text);
+    $('session-line').textContent = sessionLine(data);
     show('session');
   } catch (e) {
     const c = e instanceof ApiError ? e.code : 'unknown';

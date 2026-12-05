@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
-import { makeEnv } from './harness.mjs';
+import { makeEnv, post as apiPost, clock } from './harness.mjs';
 import worker from '../src/index.js';
 import { SERVER_URL } from '../../talk/js/config.js';
 
@@ -33,7 +33,7 @@ await new Promise((r) => http.listen(0, '127.0.0.1', r));
 const ORIGIN = `http://127.0.0.1:${http.address().port}`;
 const BASE = ORIGIN + '/Aline-Reading/';
 
-const env = makeEnv({ ALLOWED_ORIGIN: ORIGIN });
+const env = makeEnv({ ALLOWED_ORIGIN: ORIGIN, TEST_ANALYSIS: '1' });
 const serverCalls = [];
 
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM || undefined });
@@ -87,7 +87,9 @@ await scenario('personal link: code remembered and out of the address; the user 
   await visible(page, 'session');
   assert.equal(new URL(page.url()).search, '', 'the code is taken out of the address');
   assert.equal(await page.textContent('#hello'), 'שלום אלין!');
-  assert.match(await page.textContent('#passage-text'), /^Alin is at home/);
+  assert.match(await page.textContent('#passage-text'), /^Alin has a busy week/);
+  assert.match(await page.textContent('#session-line'), /^שיחת היכרות · לפחות 8 דקות$/);
+  assert.equal(await page.locator('#passage-text mark').count(), 0);
   assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+ · שרת \d+\.\d+\.\d+$/);
   await page.screenshot({ path: new URL('1-alin.png', shots).pathname });
   // Opened again without the code: still known.
@@ -102,7 +104,8 @@ await scenario('another user on another phone gets their own name and passage', 
   await page.goto(BASE + 'talk/?k=abba-code-456');
   await visible(page, 'session');
   assert.equal(await page.textContent('#hello'), 'שלום אבא!');
-  assert.match(await page.textContent('#passage-text'), /^אבא is at home/);
+  assert.match(await page.textContent('#passage-text'), /^אבא has a busy week/);
+  assert.match(await page.textContent('#passage-text'), /\bhis room\b/);
   await page.screenshot({ path: new URL('2-abba.png', shots).pathname });
 });
 
@@ -110,6 +113,27 @@ await scenario('an inactive user is told the talk is off', async (page) => {
   await page.goto(BASE + 'talk/?k=off-code-789');
   await visible(page, 'error');
   assert.match(await page.textContent('#error-text'), /כבויה/);
+});
+
+await scenario('stage 1: the structure is highlighted in the passage', async (page) => {
+  // Two diagnostic sessions on two days (made-up analyses), then the first unit starts.
+  const day = (d) => Date.UTC(2027, 0, d, 10);
+  for (const d of [1, 2]) {
+    clock.now = () => day(d);
+    const st = await apiPost(env, '/api/start', { code: 'dana-code-321' }, { origin: ORIGIN });
+    clock.now = () => day(d) + 1800000;
+    await apiPost(env, '/api/end', { code: 'dana-code-321', sessionId: st.json.data.sessionId, durationSec: 1800, analysis: { goalMet: true, structures: {} } }, { origin: ORIGIN });
+  }
+  clock.now = () => day(3);
+  await page.goto(BASE + 'talk/?k=dana-code-321');
+  await visible(page, 'session');
+  clock.now = () => Date.now();
+  assert.match(await page.textContent('#session-line'), /^שלב 1 · to be \(present\) · לפחות 8 דקות$/);
+  const marks = await page.locator('#passage-text mark').allTextContents();
+  assert.ok(marks.length >= 6, String(marks));
+  assert.ok(marks.every((m) => /^(is|am|are|Are)$/.test(m)), String(marks));
+  assert.doesNotMatch(await page.textContent('#passage-text'), /\[\[|\]\]/);
+  await page.screenshot({ path: new URL('3-stage1-highlight.png', shots).pathname });
 });
 
 await scenario('the page registers no service worker', async (page) => {

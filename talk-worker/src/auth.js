@@ -17,9 +17,9 @@ async function check(env, key) {
   if (n > limit(env)) fail('rate_limited', 'Too many requests', 429);
 }
 
-export async function authUser(env, code, ip) {
+export async function authUser(env, code, ip, ctx) {
   await check(env, 'ip_' + (ip || 'unknown'));
-  const user = findUser(env, code);
+  const user = await findUser(env, code, ctx);
   if (!user) fail('unauthorized', 'Unknown or missing code', 401);
   if (!user.active) fail('inactive', 'This user is not active', 403);
   await check(env, 'user_' + user.code);

@@ -60,6 +60,7 @@ h1, h2 { margin: 0 0 12px; }
 
 [lang="en"] { font-family: 'Lexend', system-ui, sans-serif; }
 .passage { font-size: 20px; line-height: 1.7; margin: 0; white-space: pre-line; }
+.passage mark { background: #fde7a9; color: inherit; border-radius: 4px; padding: 0 2px; font-weight: 600; }
 
 button {
   font: inherit;

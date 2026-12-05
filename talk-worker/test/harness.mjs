@@ -8,8 +8,9 @@ import { clock } from '../src/util.js';
 export const ORIGIN = 'https://michael-shalamaev.github.io';
 export const USERS = [
   { code: 'alin-code-123', name: 'אלין', nameEn: 'Alin' },
-  { code: 'abba-code-456', name: 'אבא' },
-  { code: 'off-code-789', name: 'כבוי', active: false }
+  { code: 'abba-code-456', name: 'אבא', gender: 'זכר' },
+  { code: 'off-code-789', name: 'כבוי', active: false },
+  { code: 'dana-code-321', name: 'דנה', nameEn: 'Dana' }
 ];
 
 export function makeEnv(over = {}) {

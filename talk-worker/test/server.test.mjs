@@ -20,7 +20,9 @@ test('start with a valid code returns the user and a passage where they are the 
   assert.equal(d.user.name, 'אלין');
   assert.equal(d.user.code, undefined, 'the code never goes back to the page');
   assert.ok(d.passage.text.split(/\s+/).length >= 60);
-  assert.match(d.passage.text, /^Alin is at home/);
+  assert.equal(d.sessionType, 'DIAGNOSTIC');
+  assert.match(d.passage.text, /^Alin has a busy week/);
+  assert.match(d.passage.text, /\bher room\b/);
   assert.equal(d.user.nameEn, 'Alin');
   assert.doesNotMatch(d.passage.text, /\{name\}/);
   assert.equal(d.token, null);
@@ -47,8 +49,9 @@ test('each user is recognised by their own code', async () => {
   const b = await post(env, '/api/start', { code: 'abba-code-456' });
   assert.equal(a.json.data.user.name, 'אלין');
   assert.equal(b.json.data.user.name, 'אבא');
-  // No English name set: the name is used as it is.
-  assert.match(b.json.data.passage.text, /^אבא is at home/);
+  // No English name set: the name is used as it is; pronouns follow the gender.
+  assert.match(b.json.data.passage.text, /^אבא has a busy week/);
+  assert.match(b.json.data.passage.text, /\bhis room\b/);
 });
 
 test('only the page\'s origin may call; others are refused before anything else', async () => {
@@ -91,13 +94,27 @@ test('one user\'s requests are limited too, across addresses', async () => {
   assert.deepEqual(codes, [true, true, true, false, false]);
 });
 
-test('end acknowledges and keeps nothing (milestone 1)', async () => {
+test('end: needs the user\'s own session; without an analysis nothing moves', async () => {
   const env = makeEnv();
-  const r = await post(env, '/api/end', { code: 'alin-code-123', sessionId: 'abc', transcript: 'T: Hi\nS: Hello', durationSec: 42 });
+  const st = (await post(env, '/api/start', { code: 'alin-code-123' })).json.data;
+  assert.equal((await post(env, '/api/end', { code: 'abba-code-456', sessionId: st.sessionId })).json.error.code, 'no_session');
+  assert.equal((await post(env, '/api/end', { code: 'alin-code-123', sessionId: 'nope' })).json.error.code, 'no_session');
+  const r = await post(env, '/api/end', { code: 'alin-code-123', sessionId: st.sessionId, durationSec: 600, transcript: 'T: Hi\nS: Hello' });
   assert.equal(r.json.ok, true);
-  assert.deepEqual(r.json.data, { received: true, sessionId: 'abc', chars: 14, durationSec: 42 });
-  const rows = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
-  assert.deepEqual(rows.results.map((x) => x.name), ['kv']);
+  assert.deepEqual([r.json.data.completed, r.json.data.analysed, r.json.data.event], [false, false, 'not_completed']);
+  // Ending again gives the same answer, and does not count twice.
+  const again = await post(env, '/api/end', { code: 'alin-code-123', sessionId: st.sessionId, durationSec: 600 });
+  assert.equal(again.json.data.again, true);
+  // The transcript is not kept (spec ch. 13).
+  const rows = await env.DB.prepare('SELECT plan, result FROM sessions').all();
+  assert.doesNotMatch(JSON.stringify(rows.results), /Hello/);
+});
+
+test('a reload soon after start continues the same session', async () => {
+  const env = makeEnv();
+  const a = (await post(env, '/api/start', { code: 'alin-code-123' })).json.data;
+  const b = (await post(env, '/api/start', { code: 'alin-code-123' })).json.data;
+  assert.equal(a.sessionId, b.sessionId);
 });
 
 test('unknown paths, other methods, broken and oversized bodies get clean errors', async () => {
