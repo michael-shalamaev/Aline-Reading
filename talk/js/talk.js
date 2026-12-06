@@ -10,7 +10,8 @@ import { call } from './api.js';
 import { END_KEY } from './config.js';
 
 const TICK_MS = 100;
-const ECHO_TAIL_MS = 400; // loudspeaker mode: the microphone opens again a little after the teacher stops
+const ECHO_TAIL_MS = 400;
+const NUDGE_MS = 8000; // the teacher cannot hear silence: after 8 s without anyone talking, tell her // loudspeaker mode: the microphone opens again a little after the teacher stops
 const MAX_TRANSCRIPT = 100000;
 
 export class Talk {
@@ -27,6 +28,8 @@ export class Talk {
     this.wrapSent = false;
     this.finished = false;
     this.resuming = false;
+    this.lastActivity = 0;  // last time anyone was speaking
+    this.nudges = 0;        // [SILENCE n] notes since the learner last spoke
   }
 
   async start() {
@@ -69,6 +72,13 @@ export class Talk {
     // In loudspeaker mode the microphone hears the teacher too: then only the transcription counts.
     const micSpeaking = this.mic.speaking() && !(this.speaker && now < this.teacherUntil);
     const user = micSpeaking || now - this.lastUserText < 1000;
+    if (user) this.nudges = 0;
+    if (user || teacher || !this.lastActivity) this.lastActivity = now;
+    if (!this.clock.paused && this.nudges < 3 && now - this.lastActivity >= NUDGE_MS) {
+      this.nudges += 1;
+      this.lastActivity = now;
+      this.live.note(`[SILENCE ${this.nudges}]`);
+    }
     const ev = this.clock.tick(now, { user, teacher });
     const s = this.clock.summary(now);
     const min = this.d.minMinutes * 60;
@@ -96,6 +106,8 @@ export class Talk {
     try {
       await this.reconnect();
       this.clock.resume(performance.now());
+      this.lastActivity = performance.now();
+      this.nudges = 0;
       this.mic.mute(false);
       this.live.note('[RESUMED] The student is back. Welcome her back in one short sentence and continue.');
       this.ui.state('talking');

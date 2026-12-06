@@ -300,3 +300,19 @@ test('transcripts: kept only when the user\'s setting is on, readable by the lin
   assert.equal((await post(env, '/api/transcript', { s: q.get('s'), t: q.get('t') })).json.error.code, 'not_found');
   clock.now = () => Date.now();
 });
+
+test('the jumpTo row in the sheet moves the user; the next sessions go on from there', async () => {
+  const { gas, env, alin } = setup();
+  const st = gas.sheet('הגדרות');
+  const row = st.getDataRange().getValues().findIndex((r) => r[0] === 'jumpTo');
+  assert.ok(row > 0);
+  st.getRange(row + 1, 3).setValue('s05 3');
+  clock.now = () => at(1);
+  let d = (await post(env, '/api/start', { code: alin })).json.data;
+  assert.deepEqual([d.sessionType, d.structure.id, d.stage], ['UNIT_STAGE', 's05', 3]);
+  await post(env, '/api/end', { code: alin, sessionId: d.sessionId, activeSec: 1200, analysis: ok() });
+  clock.now = () => at(2);
+  d = (await post(env, '/api/start', { code: alin })).json.data;
+  assert.deepEqual([d.structure.id, d.stage], ['s05', 4], 'not moved back by the same value');
+  clock.now = () => Date.now();
+});

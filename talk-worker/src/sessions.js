@@ -7,7 +7,7 @@
 
 import { fail, clip, newId, clock, todayStr } from './util.js';
 import { getLearner, putLearner, addSession, getSession, openSessionToday, claimSession, finishSession, releaseSession, saveTranscript, getTranscript } from './store.js';
-import { planSession, applyResult, newState, readCfg, describe } from './planner.js';
+import { planSession, applyResult, newState, readCfg, describe, jumpTo } from './planner.js';
 import { writePassage } from './writer.js';
 import { buildInstructions, liveSetup, VOICES } from './prompt.js';
 import { models, liveToken, liveUrl } from './gemini.js';
@@ -68,9 +68,12 @@ export async function startSession(env, user, ctx) {
   const cfg = readCfg(user);
   const today = todayStr();
   const learner = await getLearner(env.DB, user.code);
-  const state = learner ? learner.state : newState();
+  let state = learner ? learner.state : newState();
+  // The "jumpTo" test row: move this user to a structure and stage (once per value).
+  const jumped = jumpTo(state, plan, cfg, user.jumpTo);
+  if (jumped && (await putLearner(env.DB, user.code, jumped, learner ? learner.version : null))) state = jumped;
   let sp;
-  const open = await openSessionToday(env.DB, user.code, today, clock.now() - REUSE_MS);
+  const open = jumped ? null : await openSessionToday(env.DB, user.code, today, clock.now() - REUSE_MS);
   if (open && open.plan.passage) {
     sp = open.plan;
   } else {

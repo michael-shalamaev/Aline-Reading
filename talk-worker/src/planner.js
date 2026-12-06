@@ -311,3 +311,27 @@ export function describe(state, plan, cfg = readCfg()) {
   const r = row(plan, u.id);
   return { unit: `${u.id} ${r ? r.name : ''}`.trim(), stage: String(u.stage) + (u.short ? ' (מקוצרת)' : '') };
 }
+
+/**
+ * The "jumpTo" row of the settings tab, for testing: "s04 2" = structure s04 at stage 2,
+ * "reset" = start again from the diagnostic. Applied once per value (state.jumpApplied).
+ * Returns the new state, or null when there is nothing to do.
+ */
+export function jumpTo(state, plan, cfg, raw) {
+  const v = String(raw || '').trim();
+  if (!v || state.jumpApplied === v) return null;
+  if (/^(reset|אפס|איפוס)$/i.test(v)) return { ...newState(), jumpApplied: v };
+  const m = v.match(/^(s\d{2})\s*(?:stage\s*|שלב\s*)?([1-5])?$/i);
+  if (!m) return null;
+  const id = m[1].toLowerCase();
+  const idx = plan.findIndex((r) => r.id === id && r.kind === 'structure');
+  if (idx < 0) return null;
+  const st = structuredClone(state);
+  st.diag.done = Math.max(st.diag.done, cfg.diagnosticSessions);
+  st.pos = idx + 1;
+  st.queue = [];
+  st.unit = { type: 'structure', id, stage: Number(m[2] || 1), loops: 0, extraPending: false, extraUsed: false, short: false };
+  structInfo(st, id).status = 'learning';
+  st.jumpApplied = v;
+  return st;
+}

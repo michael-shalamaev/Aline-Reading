@@ -176,7 +176,18 @@ test('instructions: base + stage block + today, with the learner\'s details and 
   const st = newState();
   st.structures.s04 = { status: 'mastered' };
   const t = buildInstructions(sp({}), DEFAULT_PLAN, user, st, 'Alin [[is]] at home.');
-  assert.match(t, /^You are Miss Bella, a warm, patient English teacher for Alin\n\(a 10-year-old girl in Israel, 5th grade, level A1-A2\)/);
+  assert.match(t, /^You are Miss Bella, an English teacher who talks by voice with Alin\n\(a 10-year-old girl in Israel, 5th grade, level A1-A2\)/);
+  // A person with a life (third test, 6 Dec): she shares, not only asks.
+  assert.match(t, /WHO YOU ARE\nYou live in a small house with a garden and a lazy old dog called Biscuit/);
+  assert.match(t, /At most every second turn ends with a question/);
+  assert.match(t, /EXAMPLES OF YOUR TURNS/);
+  assert.match(t, /BAD: {2}"Great job! What else do you like to do\?"/);
+  assert.match(t, /Stay on a topic she cares about for several turns/);
+  assert.match(t, /No praise words after answers/);
+  assert.match(t, /Never flatter or judge the person/);
+  assert.match(t, /Never go through a list of questions/);
+  assert.match(t, /Words for level A1-A2: only common, everyday words that a beginner knows/);
+  // The background, quietly.
   assert.match(t, /BACKGROUND ABOUT Alin \(from the parent, for you only\): Has a cat called Mitzi/);
   assert.match(t, /Never quote it or say you read or heard it/);
   assert.match(t, /Never leave a topic that is going well/);
@@ -185,29 +196,27 @@ test('instructions: base + stage block + today, with the learner\'s details and 
   assert.match(t, /ENCOURAGEMENT \(a child\)/);
   assert.match(t, /PRIVACY AND SAFETY \(a child\)/);
   assert.match(t, /suggest talking to a parent or a\n  trusted adult/);
-  assert.match(t, /no "amazing", "fascinating"/);
+  // Stage, structures, mistakes.
   assert.match(t, /STAGE 1 - DISCOVERY/);
   assert.match(t, /Do NOT state the rule yourself/);
   assert.match(t, /Current structure \(to be \(present\) \(am \/ is \/ are\)\)/);
   assert.match(t, /Mastered structures \(present simple \(he plays\)\)/);
-  assert.match(t, /SILENCE\n- No answer for about 8 seconds/);
-  // Listening, not interviewing (Michael's first real test, 5 Dec 2026).
-  assert.match(t, /CONVERSATION - THE MOST IMPORTANT PART/);
-  assert.match(t, /React to what Alin said FIRST/);
-  assert.match(t, /Follow the thread/);
-  assert.match(t, /Never go through a list of questions/);
-  assert.match(t, /No automatic praise/);
-  assert.doesNotMatch(t, /Ask varied questions/);
-  // After the second real test: no flattery, varied turns, concrete questions, words by level.
-  assert.match(t, /Never flatter or judge the person/);
-  assert.match(t, /Vary your turns/);
-  assert.match(t, /Ask concrete questions/);
-  assert.match(t, /Words for level A1-A2: only common, everyday words that a beginner knows/);
-  assert.match(t, /Avoid words like\n  fascinating, achievement/);
+  assert.match(t, /Structures not yet taught: ignore errors/);
+  // Silence: the page tells her.
+  assert.match(t, /SILENCE - you cannot hear silence; the page tells you:\n- \[SILENCE 1\]/);
   assert.match(t, /\[MIN_TIME_REACHED\]/);
   assert.match(t, /Alin \[\[is\]\] at home/);
   assert.doesNotMatch(t, /\{[a-z_]+\}/, 'no placeholder left');
-  assert.doesNotMatch(t, /[֐-׿]/, 'no Hebrew in the instructions');
+  assert.doesNotMatch(t, /[\u0590-\u05FF]/, 'no Hebrew in the instructions');
+  assert.ok(t.length < 7000, 'short enough: ' + t.length);
+});
+
+test('correction "all": every mistake recast gently, except in the check (stage 5)', () => {
+  const dad = { ...user, nameEn: 'Dad', gender: 'm', age: 44, correction: 'כל שגיאה בעדינות' };
+  assert.match(buildInstructions(sp({ stage: 2 }), DEFAULT_PLAN, dad, newState(), ''), /Any other mistake: recast it gently/);
+  assert.match(buildInstructions(sp({ type: 'DIAGNOSTIC', structure: null }), DEFAULT_PLAN, dad, newState(), ''), /Any other mistake: recast it gently/);
+  assert.match(buildInstructions(sp({ stage: 5 }), DEFAULT_PLAN, dad, newState(), ''), /Structures not yet taught: ignore errors/);
+  assert.match(buildInstructions(sp({ stage: 2 }), DEFAULT_PLAN, { ...dad, correction: 'לפי השלב' }, newState(), ''), /Structures not yet taught: ignore errors/);
 });
 
 test('instructions: each stage and session type has its block; male pronouns for a male learner', () => {
@@ -227,6 +236,7 @@ test('instructions: each stage and session type has its block; male pronouns for
   assert.match(dad, /PRIVACY\n- Do not probe private matters; follow what he chooses/);
   assert.doesNotMatch(dad, /\{[a-z_]+\}/);
   assert.match(dad, /Use his own life/);
+  assert.match(dad, /\{?Dad\}?: "I played football today\."/);
   assert.doesNotMatch(dad, /\bher\b|\bshe\b/);
   assert.match(buildInstructions(sp({}), DEFAULT_PLAN, { ...user, teacherName: 'Miss Luna' }, newState(), ''), /^You are Miss Luna/);
 });

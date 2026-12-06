@@ -169,7 +169,7 @@ await scenario('a whole conversation: setup, the teacher speaks, the learner ans
   assert.match(end.transcript, /T: Hi Kiki! Please read the passage\./);
   assert.match(end.transcript, /S: Kiki has a busy week\./);
   // The token was made with the teacher's instructions for Kiki.
-  assert.match(tokens.at(-1).bidiGenerateContentSetup.systemInstruction.parts[0].text, /teacher for Kiki/);
+  assert.match(tokens.at(-1).bidiGenerateContentSetup.systemInstruction.parts[0].text, /talks by voice with Kiki/);
   assert.match(await page.textContent('#done-title'), /כל הכבוד/);
 });
 
@@ -201,6 +201,20 @@ await scenario('long silence: the clock stops, the talk pauses (connection close
   assert.equal(end.reason, 'user_end');
   assert.ok(end.silenceSec >= 1, 'silence ' + end.silenceSec);
   assert.match(await page.textContent('#done-text'), /השלב לא מתקדם/);
+});
+
+await scenario('silence: the page tells the teacher [SILENCE 1], [SILENCE 2]... (she cannot hear silence)', async (page) => {
+  const log = await fakeLive(page, (msg, { ws }) => {
+    const n = noteOf(msg);
+    if (n === '[START]') say(ws, 'Hi Kiki! What did you do today?');
+    if (n === '[SILENCE 1]') say(ws, 'Are you still there?');
+  });
+  await page.goto(BASE + 'talk/?k=kiki-code-111');
+  await screen(page, 'session');
+  await page.click('#start-talk');
+  await page.waitForTimeout(19000);
+  const notes = log.messages.map(noteOf).filter((x) => x && x.startsWith('[SILENCE'));
+  assert.deepEqual(notes, ['[SILENCE 1]', '[SILENCE 2]'], JSON.stringify(notes));
 });
 
 await scenario('the connection drops by itself: the page connects again and goes on', async (page) => {
