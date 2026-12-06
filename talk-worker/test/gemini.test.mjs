@@ -217,6 +217,9 @@ test('correction "all": every mistake recast gently, except in the check (stage 
   assert.match(buildInstructions(sp({ type: 'DIAGNOSTIC', structure: null }), DEFAULT_PLAN, dad, newState(), ''), /Any other mistake: recast it gently/);
   assert.match(buildInstructions(sp({ stage: 5 }), DEFAULT_PLAN, dad, newState(), ''), /Structures not yet taught: ignore errors/);
   assert.match(buildInstructions(sp({ stage: 2 }), DEFAULT_PLAN, { ...dad, correction: 'לפי השלב' }, newState(), ''), /Structures not yet taught: ignore errors/);
+  assert.match(buildInstructions(sp({ stage: 2 }), DEFAULT_PLAN, { ...dad, correction: '' }, newState(), ''), /Structures not yet taught: ignore errors/);
+  // Any other value written by hand ("בדיקה עדינה") means: correct.
+  assert.match(buildInstructions(sp({ stage: 2 }), DEFAULT_PLAN, { ...dad, correction: 'בדיקה עדינה' }, newState(), ''), /Any other mistake: recast it gently/);
 });
 
 test('instructions: each stage and session type has its block; male pronouns for a male learner', () => {

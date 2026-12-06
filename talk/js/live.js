@@ -78,6 +78,11 @@ export class LiveSession {
     this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } });
   }
 
+  /** A note added to the conversation without asking for an answer (turnComplete: false). */
+  quietNote(text) {
+    this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: false } });
+  }
+
   toolResponse(fc, result) {
     this.send({ toolResponse: { functionResponses: [{ id: fc.id, name: fc.name, response: { result } }] } });
   }

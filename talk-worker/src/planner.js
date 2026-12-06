@@ -321,9 +321,10 @@ export function jumpTo(state, plan, cfg, raw) {
   const v = String(raw || '').trim();
   if (!v || state.jumpApplied === v) return null;
   if (/^(reset|אפס|איפוס)$/i.test(v)) return { ...newState(), jumpApplied: v };
-  const m = v.match(/^(s\d{2})\s*(?:stage\s*|שלב\s*)?([1-5])?$/i);
+  // "s04 2", "s04-2", "s04/2", "S04 שלב 2", "s4 2", "s04".
+  const m = v.match(/^s\s*0?(\d{1,2})\s*(?:[-\/.,:]|stage|שלב)?\s*([1-5])?$/i);
   if (!m) return null;
-  const id = m[1].toLowerCase();
+  const id = 's' + String(Number(m[1])).padStart(2, '0');
   const idx = plan.findIndex((r) => r.id === id && r.kind === 'structure');
   if (idx < 0) return null;
   const st = structuredClone(state);

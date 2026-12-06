@@ -151,30 +151,33 @@ test('the sheet down: the session still ends, rows wait and are sent later by th
   clock.now = () => Date.now();
 });
 
-test('a change in the settings tab is used within 10 minutes; the last known settings stay if the sheet is down', async () => {
+test('a change in the settings tab is used by the next session after 2 minutes; the last known settings stay if the sheet is down', async () => {
   const { gas, env, net, alin } = setup();
   clock.now = () => at(1);
   assert.equal((await post(env, '/api/start', { code: alin })).json.data.minMinutes, 8);
   const st = gas.sheet('הגדרות');
   const row = st.getDataRange().getValues().findIndex((r) => r[0] === 'baseMinutes');
   st.getRange(row + 1, 3).setValue(12);
-  clock.now = () => at(1, 31); // a new session (the last one is over half an hour old)
-  assert.equal((await post(env, '/api/start', { code: alin })).json.data.minMinutes, 8, 'kept for 10 minutes');
-  clock.now = () => at(1, 75);
-  await post(env, '/api/start', { code: alin }); // refreshes in the background
-  clock.now = () => at(1, 110);
-  assert.equal((await post(env, '/api/start', { code: alin })).json.data.minMinutes, 12);
+  const end = async () => { /* a new session each time: end the open one */
+    const sid = (await env.DB.prepare("SELECT id FROM sessions WHERE status = 'started'").first() || {}).id;
+    if (sid) await post(env, '/api/end', { code: alin, sessionId: sid, activeSec: 1 });
+  };
+  await end();
+  clock.now = () => at(1, 1);
+  assert.equal((await post(env, '/api/start', { code: alin })).json.data.minMinutes, 8, 'kept for 2 minutes');
+  await end();
+  clock.now = () => at(1, 3);
+  assert.equal((await post(env, '/api/start', { code: alin })).json.data.minMinutes, 12, 'the very next session after that');
   // The sheet cannot be reached: the last known settings and users still work.
+  await end();
   net.down = true;
   clock.now = () => at(2);
   assert.equal((await post(env, '/api/start', { code: alin })).json.ok, true);
-  // A user made inactive in the sheet is refused (after the refresh).
+  // A user made inactive in the sheet is refused at once (after the 2 minutes).
   net.down = false;
   const activeRow = st.getDataRange().getValues().findIndex((r) => r[0] === 'active');
   st.getRange(activeRow + 1, 3).setValue('לא');
   clock.now = () => at(3);
-  await post(env, '/api/start', { code: alin });
-  clock.now = () => at(3, 1);
   assert.equal((await post(env, '/api/start', { code: alin })).json.error.code, 'inactive');
   clock.now = () => Date.now();
 });

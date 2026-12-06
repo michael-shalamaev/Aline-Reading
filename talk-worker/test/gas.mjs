@@ -27,12 +27,13 @@ class Range {
     this.sheet.trim();
     return this;
   }
+  setDataValidation(rule) { this.sheet.rules.push({ row: this.row, col: this.col, cols: this.cols, list: rule.list }); return this; }
   setFontWeight() { return this; }
   setBackground() { return this; }
 }
 
 class Sheet {
-  constructor(name) { this.name = name; this.data = []; }
+  constructor(name) { this.name = name; this.data = []; this.rules = []; }
   cell(r, c) { return (this.data[r - 1] || [])[c - 1] ?? ''; }
   set(r, c, x) {
     while (this.data.length < r) this.data.push([]);
@@ -69,7 +70,14 @@ export function makeGas() {
   const cache = new Map();
   const logs = [];
   const ctx = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => book, getUi: () => ({ createMenu: () => ({ addItem() { return this; }, addToUi() {} }) }) },
+    SpreadsheetApp: {
+      newDataValidation: () => {
+        const r = { list: null };
+        const b = { requireValueInList(list) { r.list = [...list]; return b; }, setAllowInvalid() { return b; }, build() { return r; } };
+        return b;
+      },
+      getActiveSpreadsheet: () => book, getUi: () => ({ createMenu: () => ({ addItem() { return this; }, addToUi() {} }) })
+    },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (props.has(k) ? props.get(k) : null), setProperty: (k, v) => props.set(k, String(v)) }) },
     CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) || null, put: (k, v) => cache.set(k, v) }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },

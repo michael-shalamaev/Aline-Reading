@@ -5,7 +5,7 @@ const __util = (() => {
 // util.js — shared helpers for the talk server (aline-talk).
 // This server is separate from the reading app's server: nothing here is shared with worker/.
 
-const SERVER_VERSION = '0.3.4';
+const SERVER_VERSION = '0.3.5';
 const TIME_ZONE = 'Asia/Jerusalem';
 
 /** The clock, replaceable in tests. */
@@ -378,8 +378,10 @@ return { SCENES, DEFAULT_PLAN };
 // ---- settings.js ----
 const __settings = (() => {
 // settings.js — the users and the plan, from the talk sheet (through the bridge), kept for
-// 10 minutes (spec ch. 11). A request never waits for Google except the very first one ever:
-// afterwards the last known settings answer at once and are refreshed in the background.
+// 2 minutes. When they are older, the sheet is read again before answering (up to 5 seconds),
+// so a change in the sheet is used by the next session; if Google does not answer in time,
+// the last known settings are used. (Until 6 Dec 2026: 10 minutes, refreshed in the background,
+// which made a change wait for an extra session.)
 // If the plan tab is still empty, the default plan is used and written to the sheet.
 
 const { fail, clock } = __util;
@@ -387,7 +389,8 @@ const { kvGet, kvPut } = __store;
 const { bridgeCall } = __bridge;
 const { report } = __reports;
 const { DEFAULT_PLAN } = __curriculum;
-const SETTINGS_CACHE_SEC = 600;
+const SETTINGS_CACHE_SEC = 120;
+const REFRESH_TIMEOUT_MS = 5000;
 const KEY = 'config';
 const KEEP_SEC = 365 * 86400;
 const FIRST_TIMEOUT_MS = 20000;
@@ -440,16 +443,14 @@ async function fetchConfig(env, timeoutMs) {
 async function readConfig(env, ctx) {
   const kept = await kvGet(env.DB, KEY);
   if (kept && kept.fresh > clock.now()) return kept;
-  if (kept && kept.fresh === 0) {
-    // Just changed from here (the voices page): read the sheet now, so the change is used at once.
-    try { return await fetchConfig(env, FIRST_TIMEOUT_MS); } catch { /* the kept settings below */ }
-  }
   if (kept) {
-    // Old but usable: answer with it now, refresh for the next request.
-    await kvPut(env.DB, KEY, { ...kept, fresh: clock.now() + 60000 }, KEEP_SEC); // one refresh at a time
-    const refresh = fetchConfig(env).catch(() => { /* the last known settings stay */ });
-    if (ctx && ctx.waitUntil) ctx.waitUntil(refresh); else await refresh;
-    return kept;
+    try {
+      return await fetchConfig(env, REFRESH_TIMEOUT_MS);
+    } catch {
+      // Google is slow or down: the last known settings, and no new try for a minute.
+      await kvPut(env.DB, KEY, { ...kept, fresh: clock.now() + 60000 }, KEEP_SEC);
+      return kept;
+    }
   }
   try {
     return await fetchConfig(env, FIRST_TIMEOUT_MS);
@@ -872,9 +873,10 @@ function jumpTo(state, plan, cfg, raw) {
   const v = String(raw || '').trim();
   if (!v || state.jumpApplied === v) return null;
   if (/^(reset|אפס|איפוס)$/i.test(v)) return { ...newState(), jumpApplied: v };
-  const m = v.match(/^(s\d{2})\s*(?:stage\s*|שלב\s*)?([1-5])?$/i);
+  // "s04 2", "s04-2", "s04/2", "S04 שלב 2", "s4 2", "s04".
+  const m = v.match(/^s\s*0?(\d{1,2})\s*(?:[-\/.,:]|stage|שלב)?\s*([1-5])?$/i);
   if (!m) return null;
-  const id = m[1].toLowerCase();
+  const id = 's' + String(Number(m[1])).padStart(2, '0');
   const idx = plan.findIndex((r) => r.id === id && r.kind === 'structure');
   if (idx < 0) return null;
   const st = structuredClone(state);
@@ -1353,9 +1355,10 @@ Goal: a real conversation where {she} talks a lot.`
 const WARMUP = `WARM-UP (flagged)
 Before the stage: 3 minutes of quick questions using {structure} and the review items.`;
 
-/** The "correction" row: "all" corrects every mistake gently (for an adult who wants it). */
+/** The "correction" row: anything but "לפי השלב" (by stage, the default) corrects every mistake gently. */
 function correctAll(user) {
-  return /all|כל/i.test(String(user.correction || ''));
+  const v = String(user.correction || '').trim();
+  return v !== '' && !/שלב|stage|default/i.test(v);
 }
 
 /** child (under 13), teen (13-17) or adult, from the "age" row; without it, from the description. */
