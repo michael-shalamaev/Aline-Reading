@@ -3,18 +3,21 @@
 // the notes to the teacher ([MIN_TIME_REACHED], [WRAP_UP]), pause and resume, her two tools,
 // and at the end the report to our server.
 
-import { openMic, Player } from './audio.js';
+import { openMic, Player, toBase64 } from './audio.js';
 import { LiveSession } from './live.js';
 import { TalkClock } from './timing.js';
 import { call } from './api.js';
 import { END_KEY } from './config.js';
 
 const TICK_MS = 100;
+const ECHO_TAIL_MS = 400; // loudspeaker mode: the microphone opens again a little after the teacher stops
 const MAX_TRANSCRIPT = 100000;
 
 export class Talk {
   /** data: the answer of /api/start; code: the user's code; ui: callbacks for the screen. */
-  constructor(data, code, ui) {
+  constructor(data, code, ui, { speaker = false } = {}) {
+    this.speaker = speaker;
+    this.teacherUntil = 0;
     this.d = data;
     this.code = code;
     this.ui = ui;
@@ -37,12 +40,19 @@ export class Talk {
       onTool: (fc) => this.tool(fc),
       onLost: () => this.lost()
     });
-    this.mic = await openMic((chunk) => this.live.sendAudio(chunk));
+    // Closed microphone = silence is sent (not nothing), so the conversation's stream goes on.
+    const silent = toBase64(new ArrayBuffer(1280));
+    this.mic = await openMic((chunk) => this.live.sendAudio(this.micClosed() ? silent : chunk), { speaker: this.speaker });
     await this.live.connect();
     this.clock = new TalkClock(this.d.silence, performance.now());
     this.timer = setInterval(() => this.tick(), TICK_MS);
     this.live.note('[START]');
     this.ui.state('talking');
+  }
+
+  /** Loudspeaker mode: no microphone while the teacher speaks (and just after), so she does not hear herself. */
+  micClosed() {
+    return this.speaker && (this.player.speaking() || performance.now() < this.teacherUntil);
   }
 
   addLine(who, text) {
@@ -54,8 +64,12 @@ export class Talk {
   tick() {
     if (this.finished) return;
     const now = performance.now();
-    const user = this.mic.speaking() || now - this.lastUserText < 1000;
-    const ev = this.clock.tick(now, { user, teacher: this.player.speaking() });
+    const teacher = this.player.speaking();
+    if (teacher) this.teacherUntil = now + ECHO_TAIL_MS;
+    // In loudspeaker mode the microphone hears the teacher too: then only the transcription counts.
+    const micSpeaking = this.mic.speaking() && !(this.speaker && now < this.teacherUntil);
+    const user = micSpeaking || now - this.lastUserText < 1000;
+    const ev = this.clock.tick(now, { user, teacher });
     const s = this.clock.summary(now);
     const min = this.d.minMinutes * 60;
     const max = this.d.maxMinutes * 60;

@@ -19,10 +19,13 @@ const HANGOVER_MS = 500;  // short gaps between words are still speaking
 
 /**
  * Opens the microphone. onChunk(base64Pcm16k) is called every 40 ms.
- * Returns { speaking(), level(), stop() }.
+ * speaker: loudspeaker mode. With the browser's echo cancellation on, Android phones switch to
+ * "call mode" and play through the earpiece. In loudspeaker mode it is off, and the page avoids
+ * echo itself by not sending the microphone while the teacher speaks (talk.js).
+ * Returns { speaking(), level(), mute(on), stop() }.
  */
-export async function openMic(onChunk) {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+export async function openMic(onChunk, { speaker = false } = {}) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: !speaker, noiseSuppression: true, autoGainControl: true } });
   const ctx = new AudioContext();
   await ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url));
   const src = ctx.createMediaStreamSource(stream);

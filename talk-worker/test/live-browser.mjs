@@ -217,6 +217,55 @@ await scenario('the connection drops by itself: the page connects again and goes
   assert.equal(await page.isVisible('#talk-panel'), true);
 });
 
+await scenario('loudspeaker mode: no echo cancellation, and the microphone is silent while the teacher speaks', async (page) => {
+  await page.addInitScript(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) => { window.__constraints = c; return real(c); };
+  });
+  const sent = [];
+  let speaking = false;
+  const log = await fakeLive(page, (msg, { ws }) => {
+    if (msg.realtimeInput) sent.push({ speaking, silent: /^A+=*$/.test(msg.realtimeInput.audio.data) });
+    if (noteOf(msg) === '[START]') {
+      speaking = true;
+      // 3 seconds of the teacher's voice.
+      const long = Buffer.alloc(24000 * 3 * 2).toString('base64');
+      ws.send(JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: long } }] } } }));
+      setTimeout(() => { speaking = false; }, 2500);
+    }
+  });
+  await page.goto(BASE + 'talk/?k=kiki-code-111');
+  await screen(page, 'session');
+  assert.match(await page.textContent('#speaker'), /כבוי/);
+  await page.click('#speaker');
+  assert.match(await page.textContent('#speaker'), /דלוק/);
+  assert.equal(await page.isVisible('#speaker-note'), true);
+  await page.screenshot({ path: new URL('9-speaker.png', shots).pathname });
+  await page.click('#start-talk');
+  await page.waitForTimeout(2000);
+  assert.equal((await page.evaluate(() => window.__constraints)).audio.echoCancellation, false);
+  const during = sent.filter((x) => x.speaking);
+  assert.ok(during.length > 10, 'audio kept flowing: ' + during.length);
+  // Allow the first ~0.3 s (before the teacher's audio starts playing).
+  assert.ok(during.slice(10).every((x) => x.silent), 'silent while the teacher speaks');
+  void log;
+  // Remembered on this phone.
+  assert.equal(await page.evaluate(() => localStorage.getItem('talk_speaker')), '1');
+});
+
+await scenario('normal mode keeps echo cancellation on', async (page) => {
+  await page.addInitScript(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) => { window.__constraints = c; return real(c); };
+  });
+  await fakeLive(page, () => {});
+  await page.goto(BASE + 'talk/?k=kiki-code-111');
+  await screen(page, 'session');
+  await page.click('#start-talk');
+  await page.waitForTimeout(800);
+  assert.equal((await page.evaluate(() => window.__constraints)).audio.echoCancellation, true);
+});
+
 await scenario('without a live token the page says so, and still shows the passage', async (page) => {
   env.GEMINI_API_KEY = '';
   try {
