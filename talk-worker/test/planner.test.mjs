@@ -251,3 +251,23 @@ test('the state is never changed in place', () => {
   run(s, 5, ok({}, { errors: [{ original: 'x', corrected: 'y', structure: 's01' }] }));
   assert.equal(JSON.stringify(s), copy);
 });
+
+test('jumpTo (test row): to a structure and stage, once per value; "reset" starts again', async () => {
+  const { jumpTo } = await import('../src/planner.js');
+  const s0 = newState();
+  const j = jumpTo(s0, plan, cfg, 's04 2');
+  assert.deepEqual([j.unit.id, j.unit.stage, j.diag.done, j.jumpApplied], ['s04', 2, 2, 's04 2']);
+  assert.equal(planSession(j, plan, cfg, day(1)).type, 'UNIT_STAGE');
+  assert.equal(jumpTo(j, plan, cfg, 's04 2'), null, 'the same value again: nothing');
+  assert.equal(jumpTo(j, plan, cfg, 's04 שלב 3').unit.stage, 3);
+  assert.equal(jumpTo(j, plan, cfg, 's07').unit.stage, 1);
+  // After the unit, the plan goes on from there.
+  let s = j;
+  for (let i = 0; i < 3; i++) s = run(s, 2 + i, ok()).state;
+  s = run(s, 6, ok({ s04: { needed: 10, correct: 9 } })).state;
+  assert.equal(s.unit.id, 's05');
+  const r = jumpTo(s, plan, cfg, 'reset');
+  assert.equal(r.diag.done, 0);
+  assert.equal(r.unit, null);
+  for (const bad of ['', 's99 2', 'r1', 'hello', 's04 9']) assert.equal(jumpTo(s0, plan, cfg, bad), null, bad);
+});

@@ -59,6 +59,8 @@ var SETTING_DEFS = [
   { key: 'silenceStopSec', label: 'שתיקה: אחרי כמה שניות השעון עוצר', def: 20 },
   { key: 'silencePauseSec', label: 'שתיקה: אחרי כמה שניות השיחה מושהית', def: 60 },
   { key: 'silenceCloseMin', label: 'שתיקה: אחרי כמה דקות בהשהיה הסשן נסגר', def: 5 },
+  { key: 'correction', label: 'תיקון שגיאות: "לפי השלב" או "כל שגיאה בעדינות"', def: 'לפי השלב' },
+  { key: 'jumpTo', label: 'בדיקה: לקפוץ למבנה ושלב, למשל s04 2. או reset להתחלה מחדש', def: '' },
   { key: 'keepTranscript', label: 'לשמור תמלול לבדיקה (כן / לא). קישור ביומן הסשנים', def: 'לא' },
   { key: 'transcriptDays', label: 'אחרי כמה ימים התמלול נמחק', def: 30 }
 ];
