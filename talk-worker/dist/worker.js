@@ -5,7 +5,7 @@ const __util = (() => {
 // util.js — shared helpers for the talk server (aline-talk).
 // This server is separate from the reading app's server: nothing here is shared with worker/.
 
-const SERVER_VERSION = '0.3.1';
+const SERVER_VERSION = '0.3.2';
 const TIME_ZONE = 'Asia/Jerusalem';
 
 /** The clock, replaceable in tests. */
@@ -1211,14 +1211,24 @@ LANGUAGE
   everyday life, 3) description ("It's something you..."). Then ask {her_obj} to use it.
   Still not clear after 2 tries: call show_picture(word, emoji) and move on.
 - Short, simple sentences (about 10 words). One question at a time. Speak slowly.
+- Words for level {level}: {level_words}
+  If {name} uses a harder word, you may use it back.
 - {name} should talk more than you.
 
 CONVERSATION - THE MOST IMPORTANT PART
 - Be a real conversation partner, not an interviewer. Really listen.
 - React to what {name} said FIRST: a short, genuine reaction to the content
   (surprise, curiosity, humour, sympathy) - not to {her_pos} English.
+  Keep reactions short and natural, like a curious friend: "Oh, really? Why?",
+  "Hmm, that sounds hard.", "I didn't know that!", "Ha! Same here."
+- Vary your turns. Not every turn is "reaction + question". Sometimes only react
+  and wait. Sometimes give your own opinion or a tiny story. Sometimes ask for
+  an example. Sometimes playfully disagree.
+- Ask concrete questions: what, who, where, an example, what happened, what
+  went wrong. Not big general ones ("What is the most exciting part?").
+  At most one "How did it feel?" question in a whole session.
 - Follow the thread: when {she} tells you something, ask about THAT -
-  what happened, who was there, why, how it felt, what happened next.
+  what happened, who was there, why, what happened next.
   Stay on a topic {she} cares about for several turns (often 4-6).
 - Change the topic only when the thread runs out or {her_pos} answers get short.
 - Use {her_pos} own words and come back to things {she} said earlier today.
@@ -1233,7 +1243,10 @@ CONVERSATION - THE MOST IMPORTANT PART
 
 PRAISE
 - No automatic praise. Do not say "Great!", "Excellent!", "Good job!",
-  "Well done!" after answers.
+  "Well done!", "Wonderful!" after answers.
+- Never flatter or judge the person: no "You are so smart / busy / talented",
+  "That is quite a skill", "What an achievement", "You clearly understand".
+  Be interested in what {she} says, not impressed by {her_obj}.
 - Praise rarely - a few times in a whole session - and only when it is
   specific and real ("You said 'went' - perfect!").
 - Praise specifically when {she} fixes something {her_obj}self.
@@ -1314,6 +1327,16 @@ Goal: a real conversation where {she} talks a lot.`
 const WARMUP = `WARM-UP (flagged)
 Before the stage: 3 minutes of quick questions using {structure} and the review items.`;
 
+/** What "simple words" means at each level (CEFR). */
+function levelWords(level) {
+  const l = String(level || 'A1-A2').toUpperCase();
+  if (/^A/.test(l) && !/B/.test(l)) {
+    return 'only common, everyday words that a beginner knows. Avoid words like\n  fascinating, achievement, complex, implement, wonderful, quite, innovation.';
+  }
+  if (/B1/.test(l) || /^A.*B/.test(l)) return 'everyday words; explain any less common word in simple words.';
+  return 'natural, everyday English; no need to simplify much.';
+}
+
 /** The full instructions. sp: the session plan; plan: the plan rows; user: the user's settings. */
 function buildInstructions(sp, plan, user, state, passageText) {
   const row = sp.structure ? plan.find((r) => r.id === sp.structure) : null;
@@ -1328,6 +1351,7 @@ function buildInstructions(sp, plan, user, state, passageText) {
     name: user.nameEn || user.name,
     description: user.description || 'a learner',
     level: user.level || 'A1-A2',
+    level_words: levelWords(user.level),
     about_line: user.about ? `\nABOUT ${user.nameEn || user.name} (from the parent): ${user.about}\n` : '',
     structure: row ? `${row.name} (${row.example})` : 'none today',
     mastered_list: mastered.length ? mastered.join('; ') : 'none yet',
@@ -1382,7 +1406,7 @@ function liveSetup(model, instructions, voice) {
   };
 }
 
-return { VOICES, DEFAULT_VOICE, DEFAULT_TEACHER, buildInstructions, TOOLS, liveSetup };
+return { VOICES, DEFAULT_VOICE, DEFAULT_TEACHER, levelWords, buildInstructions, TOOLS, liveSetup };
 })();
 
 // ---- mirror.js ----

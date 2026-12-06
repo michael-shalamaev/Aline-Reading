@@ -190,6 +190,12 @@ test('instructions: base + stage block + today, with the learner\'s details and 
   assert.match(t, /Never go through a list of questions/);
   assert.match(t, /No automatic praise/);
   assert.doesNotMatch(t, /Ask varied questions/);
+  // After the second real test: no flattery, varied turns, concrete questions, words by level.
+  assert.match(t, /Never flatter or judge the person/);
+  assert.match(t, /Vary your turns/);
+  assert.match(t, /Ask concrete questions/);
+  assert.match(t, /Words for level A1-A2: only common, everyday words that a beginner knows/);
+  assert.match(t, /Avoid words like\n  fascinating, achievement/);
   assert.match(t, /\[MIN_TIME_REACHED\]/);
   assert.match(t, /Alin \[\[is\]\] at home/);
   assert.doesNotMatch(t, /\{[a-z_]+\}/, 'no placeholder left');
@@ -212,6 +218,16 @@ test('instructions: each stage and session type has its block; male pronouns for
   assert.match(dad, /Use his own life/);
   assert.doesNotMatch(dad, /\bher\b|\bshe\b/);
   assert.match(buildInstructions(sp({}), DEFAULT_PLAN, { ...user, teacherName: 'Miss Luna' }, newState(), ''), /^You are Miss Luna/);
+});
+
+test('words by level: simple for A1-A2, natural for B2 and up', async () => {
+  const { levelWords } = await import('../src/prompt.js');
+  assert.match(levelWords('A1-A2'), /only common, everyday words/);
+  assert.match(levelWords('A2'), /only common/);
+  assert.match(levelWords('A2-B1'), /explain any less common word/);
+  assert.match(levelWords('B1'), /explain/);
+  assert.match(levelWords('B2'), /natural/);
+  assert.match(levelWords('C1'), /natural/);
 });
 
 test('the live setup: audio answers, voice, instructions, tools, both transcriptions, resumption', () => {
