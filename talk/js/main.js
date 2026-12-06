@@ -3,7 +3,7 @@
 // The talk app stands alone: nothing here reads or links to the reading app (spec v3, ch. 9).
 // No service worker here.
 
-import { VERSION, END_KEY } from './config.js';
+import { VERSION, END_KEY, SPEAKER_KEY } from './config.js';
 import { readCode } from './storage.js';
 import { call, ApiError } from './api.js';
 import { Talk } from './talk.js';
@@ -74,12 +74,29 @@ function setupTalk(data, code) {
   $('live-off').hidden = !live.error;
   $('live-off').textContent = live.error ? (LIVE_OFF[live.error] || LIVE_OFF.live_unavailable) : '';
   $('start-talk').hidden = !!live.error;
+  // Loudspeaker mode, remembered on this phone (see audio.js).
+  let speaker = false;
+  try { speaker = localStorage.getItem(SPEAKER_KEY) === '1'; } catch { /* no storage */ }
+  const showSpeaker = () => {
+    $('speaker').textContent = speaker ? '🔊 רמקול: דלוק' : '🔈 רמקול: כבוי';
+    $('speaker').setAttribute('aria-pressed', String(speaker));
+    $('speaker-note').hidden = !speaker;
+  };
+  $('speaker').hidden = !!live.error;
+  showSpeaker();
+  $('speaker').onclick = () => {
+    speaker = !speaker;
+    try { localStorage.setItem(SPEAKER_KEY, speaker ? '1' : '0'); } catch { /* no storage */ }
+    showSpeaker();
+  };
   let talk = null;
   let sureToEnd = false;
   const ui = {
     state(st) {
       $('start-talk').hidden = true;
       $('voices-link').hidden = true;
+      $('speaker').hidden = true;
+      $('speaker-note').hidden = true;
       $('talk-panel').hidden = st === 'paused';
       $('pause-box').hidden = st !== 'paused';
       if (STATUS[st]) $('talk-status').textContent = STATUS[st];
@@ -125,7 +142,7 @@ function setupTalk(data, code) {
     $('start-talk').disabled = true;
     $('talk-status').textContent = 'מתחברים למורה…';
     $('talk-panel').hidden = false;
-    talk = new Talk(data, code, ui);
+    talk = new Talk(data, code, ui, { speaker });
     try {
       await talk.start();
       $('talk-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -138,6 +155,8 @@ function setupTalk(data, code) {
         : 'לא הצלחנו להתחבר למורה. מנסים שוב.';
       $('start-talk').hidden = false;
       $('start-talk').disabled = false;
+      $('speaker').hidden = false;
+      showSpeaker();
       talk.finished = true;
     }
   };
