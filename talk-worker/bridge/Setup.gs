@@ -36,6 +36,7 @@ var SETTING_DEFS = [
   { key: 'link', label: 'קישור אישי (נוצר לבד)', def: '' },
   { key: 'active', label: 'פעיל (כן / לא)', def: 'כן' },
   { key: 'gender', label: 'מין (נקבה / זכר)', def: 'נקבה' },
+  { key: 'age', label: 'גיל (משפיע על החיזוקים ועל הנושאים)', def: '' },
   { key: 'description', label: 'תיאור למורה, באנגלית', def: '' },
   { key: 'level', label: 'רמה', def: 'A1-A2' },
   { key: 'about', label: 'עליי: תחביבים, משפחה, חיות (המורה והקטע משתמשים בזה)', def: '' },
@@ -63,7 +64,7 @@ var SETTING_DEFS = [
 ];
 
 var FIRST_USERS = [
-  { name: 'אלין', nameEn: 'Alin', gender: 'נקבה', description: 'a 10-year-old girl in Israel, 5th grade' },
+  { name: 'אלין', nameEn: 'Alin', gender: 'נקבה', age: 10, description: 'a 10-year-old girl in Israel, 5th grade' },
   { name: 'אבא', nameEn: 'Dad', gender: 'זכר', description: 'an adult learner' }
 ];
 
