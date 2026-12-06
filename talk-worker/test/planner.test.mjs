@@ -261,6 +261,11 @@ test('jumpTo (test row): to a structure and stage, once per value; "reset" start
   assert.equal(jumpTo(j, plan, cfg, 's04 2'), null, 'the same value again: nothing');
   assert.equal(jumpTo(j, plan, cfg, 's04 שלב 3').unit.stage, 3);
   assert.equal(jumpTo(j, plan, cfg, 's07').unit.stage, 1);
+  // Written the way people write it.
+  for (const v of ['s04-2', 'S04 2', 's04/2', 's4 2', 's04 שלב 2', 's04 stage 2']) {
+    const x = jumpTo(s0, plan, cfg, v);
+    assert.deepEqual([x && x.unit.id, x && x.unit.stage], ['s04', 2], v);
+  }
   // After the unit, the plan goes on from there.
   let s = j;
   for (let i = 0; i < 3; i++) s = run(s, 2 + i, ok()).state;

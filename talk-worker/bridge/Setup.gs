@@ -34,11 +34,11 @@ var SETTING_DEFS = [
   { key: 'nameEn', label: 'שם באנגלית (בקטע ובדברי המורה)', def: '' },
   { key: 'code', label: 'קוד אישי (נוצר לבד)', def: '' },
   { key: 'link', label: 'קישור אישי (נוצר לבד)', def: '' },
-  { key: 'active', label: 'פעיל (כן / לא)', def: 'כן' },
-  { key: 'gender', label: 'מין (נקבה / זכר)', def: 'נקבה' },
+  { key: 'active', label: 'פעיל (כן / לא)', def: 'כן', choices: ['כן', 'לא'] },
+  { key: 'gender', label: 'מין (נקבה / זכר)', def: 'נקבה', choices: ['נקבה', 'זכר'] },
   { key: 'age', label: 'גיל (משפיע על החיזוקים ועל הנושאים)', def: '' },
   { key: 'description', label: 'תיאור למורה, באנגלית', def: '' },
-  { key: 'level', label: 'רמה', def: 'A1-A2' },
+  { key: 'level', label: 'רמה', def: 'A1-A2', choices: ['A1', 'A1-A2', 'A2', 'A2-B1', 'B1', 'B2', 'C1'] },
   { key: 'about', label: 'עליי: תחביבים, משפחה, חיות (המורה והקטע משתמשים בזה)', def: '' },
   { key: 'teacherName', label: 'שם המורה', def: 'Miss Bella' },
   { key: 'voice', label: 'הקול של המורה (בוחרים בדף הקולות)', def: 'Sulafat' },
@@ -59,9 +59,9 @@ var SETTING_DEFS = [
   { key: 'silenceStopSec', label: 'שתיקה: אחרי כמה שניות השעון עוצר', def: 20 },
   { key: 'silencePauseSec', label: 'שתיקה: אחרי כמה שניות השיחה מושהית', def: 60 },
   { key: 'silenceCloseMin', label: 'שתיקה: אחרי כמה דקות בהשהיה הסשן נסגר', def: 5 },
-  { key: 'correction', label: 'תיקון שגיאות: "לפי השלב" או "כל שגיאה בעדינות"', def: 'לפי השלב' },
-  { key: 'jumpTo', label: 'בדיקה: לקפוץ למבנה ושלב, למשל s04 2. או reset להתחלה מחדש', def: '' },
-  { key: 'keepTranscript', label: 'לשמור תמלול לבדיקה (כן / לא). קישור ביומן הסשנים', def: 'לא' },
+  { key: 'correction', label: 'תיקון שגיאות: "לפי השלב" או "כל שגיאה בעדינות"', def: 'לפי השלב', choices: ['לפי השלב', 'כל שגיאה בעדינות'] },
+  { key: 'jumpTo', label: 'בדיקה: לקפוץ למבנה ושלב, למשל s04 2 (או s04-2). או reset להתחלה מחדש', def: '' },
+  { key: 'keepTranscript', label: 'לשמור תמלול לבדיקה (כן / לא). קישור ביומן הסשנים', def: 'לא', choices: ['כן', 'לא'] },
   { key: 'transcriptDays', label: 'אחרי כמה ימים התמלול נמחק', def: 30 }
 ];
 
@@ -116,8 +116,21 @@ function setupSettings() {
     sh.appendRow(row);
   });
   if (sh.getLastColumn() <= 2) FIRST_USERS.forEach(function (u) { addUser(u); });
+  addChoices(sh);
   sh.setFrozenRows(1);
   sh.setFrozenColumns(2);
+}
+
+/** A drop-down list in the rows that take one of a few values (correction, gender, level...). */
+function addChoices(sh) {
+  var keys = sh.getRange(1, 1, sh.getLastRow(), 1).getValues();
+  var width = Math.max(sh.getLastColumn(), 3) + 5; // a few empty columns for users added by hand
+  keys.forEach(function (r, i) {
+    var d = SETTING_DEFS.filter(function (x) { return x.key === r[0]; })[0];
+    if (!d || !d.choices) return;
+    var rule = SpreadsheetApp.newDataValidation().requireValueInList(d.choices, true).setAllowInvalid(false).build();
+    sh.getRange(i + 1, 3, 1, width - 2).setDataValidation(rule);
+  });
 }
 
 /** Adds a column for another user, with the defaults and a new code and link. */

@@ -11,7 +11,7 @@
 | מאגר הנתונים | מאגר בקלאודפלייר בשם (talk) |
 | מסמכים | התיקייה הזאת |
 
-גרסאות נוכחיות: דף 0.3.4 (talk/js/config.js), שרת 0.3.4 (talk-worker/src/util.js).
+גרסאות נוכחיות: דף 0.3.5 (talk/js/config.js), שרת 0.3.5 (talk-worker/src/util.js).
 
 ---
 

@@ -121,3 +121,15 @@ test('setSetting changes one user\'s voice or teacher name, and nothing else', (
   assert.deepEqual(s.find((x) => x[0] === 'voice').slice(2), ['Sulafat', 'Kore']);
   assert.notEqual(s.find((x) => x[0] === 'code')[3], 'hacked');
 });
+
+test('rows with a few possible values get a drop-down list', () => {
+  const { gas } = ready();
+  const sh = gas.sheet('הגדרות');
+  const keys = sh.getDataRange().getValues().map((r) => r[0]);
+  const listOf = (key) => (sh.rules.find((x) => x.row === keys.indexOf(key) + 1) || {}).list;
+  assert.deepEqual(listOf('correction'), ['לפי השלב', 'כל שגיאה בעדינות']);
+  assert.deepEqual(listOf('gender'), ['נקבה', 'זכר']);
+  assert.deepEqual(listOf('keepTranscript'), ['כן', 'לא']);
+  assert.ok(listOf('level').includes('B2'));
+  assert.equal(listOf('name'), undefined);
+});

@@ -217,6 +217,24 @@ await scenario('silence: the page tells the teacher [SILENCE 1], [SILENCE 2]... 
   assert.deepEqual(notes, ['[SILENCE 1]', '[SILENCE 2]'], JSON.stringify(notes));
 });
 
+await scenario('every 4th teacher turn, a quiet reminder of the rules (no answer asked)', async (page) => {
+  let turns = 0;
+  const log = await fakeLive(page, (msg, { ws }) => {
+    const n = noteOf(msg);
+    if (n === '[START]') {
+      const next = () => { if (turns++ < 9) { say(ws, 'Turn ' + turns); setTimeout(next, 250); } };
+      next();
+    }
+  });
+  await page.goto(BASE + 'talk/?k=kiki-code-111');
+  await screen(page, 'session');
+  await page.click('#start-talk');
+  await page.waitForTimeout(4000);
+  const quiet = log.messages.filter((m) => m.clientContent && m.clientContent.turnComplete === false);
+  assert.equal(quiet.length, 2, 'after turns 4 and 8');
+  assert.match(quiet[0].clientContent.turns[0].parts[0].text, /^\[REMINDER - do not answer this\]/);
+});
+
 await scenario('the connection drops by itself: the page connects again and goes on', async (page) => {
   let first = true;
   const log = await fakeLive(page, (msg, sock) => {

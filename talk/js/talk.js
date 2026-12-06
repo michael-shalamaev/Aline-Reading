@@ -11,6 +11,10 @@ import { END_KEY } from './config.js';
 
 const TICK_MS = 100;
 const ECHO_TAIL_MS = 400;
+const REMIND_EVERY = 4; // the teacher's turns between quiet reminders of the key rules
+const REMINDER = '[REMINDER - do not answer this] Keep it a real conversation: react to what was said, ' +
+  'share a short story or opinion from your own life (Biscuit, baking, your garden), at most every second ' +
+  'turn a question, no praise words (great, wonderful, fascinating, amazing), simple words.';
 const NUDGE_MS = 8000; // the teacher cannot hear silence: after 8 s without anyone talking, tell her // loudspeaker mode: the microphone opens again a little after the teacher stops
 const MAX_TRANSCRIPT = 100000;
 
@@ -41,6 +45,10 @@ export class Talk {
       onTeacherText: (t) => this.addLine('T', t),
       onUserText: (t) => { this.lastUserText = performance.now(); this.addLine('S', t); },
       onTool: (fc) => this.tool(fc),
+      onTurnComplete: () => {
+        this.teacherTurns = (this.teacherTurns || 0) + 1;
+        if (this.teacherTurns % REMIND_EVERY === 0) this.live.quietNote(REMINDER);
+      },
       onLost: () => this.lost()
     });
     // Closed microphone = silence is sent (not nothing), so the conversation's stream goes on.

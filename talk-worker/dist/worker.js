@@ -5,7 +5,7 @@ const __util = (() => {
 // util.js — shared helpers for the talk server (aline-talk).
 // This server is separate from the reading app's server: nothing here is shared with worker/.
 
-const SERVER_VERSION = '0.3.4';
+const SERVER_VERSION = '0.3.5';
 const TIME_ZONE = 'Asia/Jerusalem';
 
 /** The clock, replaceable in tests. */
@@ -872,9 +872,10 @@ function jumpTo(state, plan, cfg, raw) {
   const v = String(raw || '').trim();
   if (!v || state.jumpApplied === v) return null;
   if (/^(reset|אפס|איפוס)$/i.test(v)) return { ...newState(), jumpApplied: v };
-  const m = v.match(/^(s\d{2})\s*(?:stage\s*|שלב\s*)?([1-5])?$/i);
+  // "s04 2", "s04-2", "s04/2", "S04 שלב 2", "s4 2", "s04".
+  const m = v.match(/^s\s*0?(\d{1,2})\s*(?:[-\/.,:]|stage|שלב)?\s*([1-5])?$/i);
   if (!m) return null;
-  const id = m[1].toLowerCase();
+  const id = 's' + String(Number(m[1])).padStart(2, '0');
   const idx = plan.findIndex((r) => r.id === id && r.kind === 'structure');
   if (idx < 0) return null;
   const st = structuredClone(state);
@@ -1353,9 +1354,10 @@ Goal: a real conversation where {she} talks a lot.`
 const WARMUP = `WARM-UP (flagged)
 Before the stage: 3 minutes of quick questions using {structure} and the review items.`;
 
-/** The "correction" row: "all" corrects every mistake gently (for an adult who wants it). */
+/** The "correction" row: anything but "לפי השלב" (by stage, the default) corrects every mistake gently. */
 function correctAll(user) {
-  return /all|כל/i.test(String(user.correction || ''));
+  const v = String(user.correction || '').trim();
+  return v !== '' && !/שלב|stage|default/i.test(v);
 }
 
 /** child (under 13), teen (13-17) or adult, from the "age" row; without it, from the description. */

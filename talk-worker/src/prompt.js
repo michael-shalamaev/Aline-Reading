@@ -144,9 +144,10 @@ Goal: a real conversation where {she} talks a lot.`
 const WARMUP = `WARM-UP (flagged)
 Before the stage: 3 minutes of quick questions using {structure} and the review items.`;
 
-/** The "correction" row: "all" corrects every mistake gently (for an adult who wants it). */
+/** The "correction" row: anything but "לפי השלב" (by stage, the default) corrects every mistake gently. */
 export function correctAll(user) {
-  return /all|כל/i.test(String(user.correction || ''));
+  const v = String(user.correction || '').trim();
+  return v !== '' && !/שלב|stage|default/i.test(v);
 }
 
 /** child (under 13), teen (13-17) or adult, from the "age" row; without it, from the description. */
