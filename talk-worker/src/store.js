@@ -5,6 +5,7 @@
 //   sessions  one row per session: its plan, and its result once ended
 //   errors    the mistakes found in sessions (sentence, correction, structure)
 //   reports   rows waiting to be mirrored to the talk sheet, with retries
+//   transcripts  a session's transcript, only for users with keepTranscript, deleted after N days
 
 import { clock } from './util.js';
 
@@ -16,7 +17,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user TEXT NOT NULL, date TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER, status TEXT NOT NULL, plan TEXT NOT NULL, result TEXT)',
   'CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user, date)',
   'CREATE TABLE IF NOT EXISTS errors (id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, session TEXT NOT NULL, date TEXT NOT NULL, original TEXT, corrected TEXT, structure TEXT, self_corrected INTEGER)',
-  'CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0, last_error TEXT)'
+  'CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0, last_error TEXT)',
+  'CREATE TABLE IF NOT EXISTS transcripts (session TEXT PRIMARY KEY, user TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, created INTEGER NOT NULL, until INTEGER NOT NULL)'
 ];
 
 export async function ensureSchema(db) {
@@ -50,9 +52,25 @@ export async function kvPut(db, key, value, ttlSec) {
     .bind(key, JSON.stringify(value), clock.now() + ttlSec * 1000).run();
 }
 
-/** Removes values that have expired. */
+/** Removes values that have expired, and transcripts past their days. */
 export async function cleanup(db, now) {
-  await db.prepare('DELETE FROM kv WHERE until < ?').bind(now).run();
+  await db.batch([
+    db.prepare('DELETE FROM kv WHERE until < ?').bind(now),
+    db.prepare('DELETE FROM transcripts WHERE until < ?').bind(now)
+  ]);
+}
+
+/* ---------- transcripts (spec 13: only when the user's keepTranscript is on) ---------- */
+
+export async function saveTranscript(db, t) {
+  await db.prepare('INSERT OR REPLACE INTO transcripts (session, user, key, text, created, until) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(t.session, t.user, t.key, t.text, clock.now(), t.until).run();
+}
+
+/** The transcript, if the key is right and it has not expired. */
+export async function getTranscript(db, session, key) {
+  const row = await db.prepare('SELECT * FROM transcripts WHERE session = ? AND until >= ?').bind(session, clock.now()).first();
+  return row && row.key === key ? row : null;
 }
 
 /* ---------- learner ---------- */

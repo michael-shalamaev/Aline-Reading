@@ -267,3 +267,36 @@ test('the voices page saves the voice and the teacher\'s name into the user\'s c
     clock.now = () => Date.now();
   }
 });
+
+test('transcripts: kept only when the user\'s setting is on, readable by the link\'s key, deleted after the days', async () => {
+  const { gas, env, alin, abba } = setup();
+  const st = gas.sheet('הגדרות');
+  const keepRow = st.getDataRange().getValues().findIndex((r) => r[0] === 'keepTranscript');
+  assert.ok(keepRow > 0, 'the setting row exists');
+  assert.equal(st.getDataRange().getValues()[keepRow][2], 'לא', 'off by default');
+  st.getRange(keepRow + 1, 4).setValue('כן'); // on for Dad only
+  clock.now = () => at(1);
+  const talk = 'T: Hi Dad! How was your day?\nS: I went to the sea.\nT: The sea! Did you swim?';
+  for (const code of [alin, abba]) {
+    const sid = (await post(env, '/api/start', { code })).json.data.sessionId;
+    await post(env, '/api/end', { code, sessionId: sid, activeSec: 600, transcript: talk });
+  }
+  const rows = await env.DB.prepare('SELECT user, text FROM transcripts').all();
+  assert.deepEqual(rows.results.map((r) => r.user), [abba], 'only Dad\'s');
+  const log = gas.sheet('יומן סשנים').rows();
+  assert.equal(log.find((r) => r[1] === 'אלין')[17], '');
+  const link = log.find((r) => r[1] === 'אבא')[17];
+  assert.match(link, /^https:\/\/michael-shalamaev\.github\.io\/Aline-Reading\/talk\/transcript\.html\?s=\w+&t=[0-9a-f]{32}$/);
+  const q = new URL(link).searchParams;
+  const r = await post(env, '/api/transcript', { s: q.get('s'), t: q.get('t') });
+  assert.equal(r.json.data.text, talk);
+  assert.equal(r.json.data.date, '2027-01-02');
+  // A wrong key, or someone else's session: nothing.
+  assert.equal((await post(env, '/api/transcript', { s: q.get('s'), t: 'x'.repeat(32) })).json.error.code, 'not_found');
+  // After 30 days it is deleted by the 5-minute job.
+  clock.now = () => at(32);
+  await worker.scheduled({}, env);
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM transcripts').first()).n, 0);
+  assert.equal((await post(env, '/api/transcript', { s: q.get('s'), t: q.get('t') })).json.error.code, 'not_found');
+  clock.now = () => Date.now();
+});

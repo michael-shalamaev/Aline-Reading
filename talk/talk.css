@@ -112,3 +112,6 @@ footer {
 .voices li { display: flex; gap: 8px; margin: 8px 0; }
 .voices li button { flex: 1; }
 .link { display: inline-block; margin-top: 16px; color: var(--brand); }
+
+/* transcript page */
+.transcript.full { max-height: none; }

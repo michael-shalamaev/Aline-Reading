@@ -17,6 +17,11 @@ async function check(env, key) {
   if (n > limit(env)) fail('rate_limited', 'Too many requests', 429);
 }
 
+/** For requests without a user code: the per-address limit only. */
+export async function limitAddress(env, ip) {
+  await check(env, 'ip_' + (ip || 'unknown'));
+}
+
 export async function authUser(env, code, ip, ctx) {
   await check(env, 'ip_' + (ip || 'unknown'));
   const user = await findUser(env, code, ctx);
