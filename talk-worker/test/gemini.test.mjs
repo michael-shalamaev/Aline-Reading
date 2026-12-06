@@ -177,7 +177,15 @@ test('instructions: base + stage block + today, with the learner\'s details and 
   st.structures.s04 = { status: 'mastered' };
   const t = buildInstructions(sp({}), DEFAULT_PLAN, user, st, 'Alin [[is]] at home.');
   assert.match(t, /^You are Miss Bella, a warm, patient English teacher for Alin\n\(a 10-year-old girl in Israel, 5th grade, level A1-A2\)/);
-  assert.match(t, /ABOUT Alin \(from the parent\): Has a cat called Mitzi/);
+  assert.match(t, /BACKGROUND ABOUT Alin \(from the parent, for you only\): Has a cat called Mitzi/);
+  assert.match(t, /Never quote it or say you read or heard it/);
+  assert.match(t, /Never leave a topic that is going well/);
+  assert.match(t, /If Alin corrects you, accept it/);
+  // A child: encouragement about effort, and privacy rules.
+  assert.match(t, /ENCOURAGEMENT \(a child\)/);
+  assert.match(t, /PRIVACY AND SAFETY \(a child\)/);
+  assert.match(t, /suggest talking to a parent or a\n  trusted adult/);
+  assert.match(t, /no "amazing", "fascinating"/);
   assert.match(t, /STAGE 1 - DISCOVERY/);
   assert.match(t, /Do NOT state the rule yourself/);
   assert.match(t, /Current structure \(to be \(present\) \(am \/ is \/ are\)\)/);
@@ -215,9 +223,22 @@ test('instructions: each stage and session type has its block; male pronouns for
   assert.match(review, /- "She is happy" \(was: "She are happy"\)/);
   const dad = buildInstructions(sp({ stage: 2 }), DEFAULT_PLAN, { ...user, nameEn: 'Dad', gender: 'm', description: 'an adult learner', about: '' }, newState(), '');
   assert.match(dad, /prompt him to fix it/);
+  assert.match(dad, /ENCOURAGEMENT \(an adult\)\n- Almost no praise\. Talk to him as an equal\./);
+  assert.match(dad, /PRIVACY\n- Do not probe private matters; follow what he chooses/);
+  assert.doesNotMatch(dad, /\{[a-z_]+\}/);
   assert.match(dad, /Use his own life/);
   assert.doesNotMatch(dad, /\bher\b|\bshe\b/);
   assert.match(buildInstructions(sp({}), DEFAULT_PLAN, { ...user, teacherName: 'Miss Luna' }, newState(), ''), /^You are Miss Luna/);
+});
+
+test('age group: from the age row, else from the description', async () => {
+  const { ageGroup } = await import('../src/prompt.js');
+  assert.equal(ageGroup({ age: 10 }), 'child');
+  assert.equal(ageGroup({ age: '15' }), 'teen');
+  assert.equal(ageGroup({ age: 44 }), 'adult');
+  assert.equal(ageGroup({ age: '', description: 'an adult learner' }), 'adult');
+  assert.equal(ageGroup({ description: 'a 10-year-old girl' }), 'child');
+  assert.equal(ageGroup({}), 'child', 'unknown: the careful choice');
 });
 
 test('words by level: simple for A1-A2, natural for B2 and up', async () => {
