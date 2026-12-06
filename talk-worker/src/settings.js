@@ -1,6 +1,8 @@
 // settings.js — the users and the plan, from the talk sheet (through the bridge), kept for
-// 10 minutes (spec ch. 11). A request never waits for Google except the very first one ever:
-// afterwards the last known settings answer at once and are refreshed in the background.
+// 2 minutes. When they are older, the sheet is read again before answering (up to 5 seconds),
+// so a change in the sheet is used by the next session; if Google does not answer in time,
+// the last known settings are used. (Until 6 Dec 2026: 10 minutes, refreshed in the background,
+// which made a change wait for an extra session.)
 // If the plan tab is still empty, the default plan is used and written to the sheet.
 
 import { fail, clock } from './util.js';
@@ -9,7 +11,8 @@ import { bridgeCall } from './bridge.js';
 import { report } from './reports.js';
 import { DEFAULT_PLAN } from './curriculum.js';
 
-export const SETTINGS_CACHE_SEC = 600;
+export const SETTINGS_CACHE_SEC = 120;
+const REFRESH_TIMEOUT_MS = 5000;
 const KEY = 'config';
 const KEEP_SEC = 365 * 86400;
 const FIRST_TIMEOUT_MS = 20000;
@@ -62,16 +65,14 @@ async function fetchConfig(env, timeoutMs) {
 export async function readConfig(env, ctx) {
   const kept = await kvGet(env.DB, KEY);
   if (kept && kept.fresh > clock.now()) return kept;
-  if (kept && kept.fresh === 0) {
-    // Just changed from here (the voices page): read the sheet now, so the change is used at once.
-    try { return await fetchConfig(env, FIRST_TIMEOUT_MS); } catch { /* the kept settings below */ }
-  }
   if (kept) {
-    // Old but usable: answer with it now, refresh for the next request.
-    await kvPut(env.DB, KEY, { ...kept, fresh: clock.now() + 60000 }, KEEP_SEC); // one refresh at a time
-    const refresh = fetchConfig(env).catch(() => { /* the last known settings stay */ });
-    if (ctx && ctx.waitUntil) ctx.waitUntil(refresh); else await refresh;
-    return kept;
+    try {
+      return await fetchConfig(env, REFRESH_TIMEOUT_MS);
+    } catch {
+      // Google is slow or down: the last known settings, and no new try for a minute.
+      await kvPut(env.DB, KEY, { ...kept, fresh: clock.now() + 60000 }, KEEP_SEC);
+      return kept;
+    }
   }
   try {
     return await fetchConfig(env, FIRST_TIMEOUT_MS);
